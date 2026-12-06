@@ -21,7 +21,7 @@ import numpy as np
 
 from .comms import COORDINATOR, CommunicationLayer
 from .estimator import Estimator, EstimatorConfig, chi2_threshold
-from .consensus import (ENGINES, WEIGHTINGS, covariance_intersection, fuse_priors_and_sightings,
+from .consensus import (ABSENCE_UPDATES, ENGINES, WEIGHTINGS, truncate_outside_disk, covariance_intersection, fuse_priors_and_sightings,
                         kalman_combine, mahalanobis2, metropolis_weights, trust_weight)
 from .messages import (ABSENCE, OBSERVATION, absence_message, belief_contradicted, belief_message,
                        consensus_message, observation_message, for_target, message_to_belief,
@@ -307,27 +307,48 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
       engine        "icf_ms" (default) | "icf" (literal single-round ICF) | "ci"
       weighting     "soft" (default) | "hard" | "none"
       share_absence True: act on neighbours' empty checks
+      absence_update "truncate" (default): remove the empty disk from the
+                    estimate (negative information) | "clear": forget the
+                    estimate if its mean is in the disk
+      absence_keep  with truncate, when to clear instead: "mixture" (default)
+                    if P(estimate still describes the target | empty check)
+                    < absence_floor (0.5), using the trust weight's move
+                    model | "mass" if less than absence_floor (0.05) of
+                    its mass survives
       trust_floor   0.01: priors trusted less than this are dropped
     """
     name = "decentralized"
 
     def __init__(self, engine: str = "icf_ms", weighting: str = "soft", share_absence: bool = True,
+                 absence_update: str = "truncate", absence_keep: str = "mixture",
+                 absence_floor: Optional[float] = None,
                  trust_floor: float = 0.01, **kwargs):
         if engine not in ENGINES:
             raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
         if weighting not in WEIGHTINGS:
             raise ValueError(f"unknown weighting {weighting!r}; expected one of {WEIGHTINGS}")
+        if absence_update not in ABSENCE_UPDATES:
+            raise ValueError(f"unknown absence_update {absence_update!r}; expected one of {ABSENCE_UPDATES}")
         if not 0.0 <= trust_floor < 1.0:
             raise ValueError("trust_floor must be in [0, 1)")
+        if absence_keep not in ("mixture", "mass"):
+            raise ValueError(f"unknown absence_keep {absence_keep!r}; expected 'mixture' or 'mass'")
+        if absence_floor is None:
+            absence_floor = 0.5 if absence_keep == "mixture" else 0.05
+        if not 0.0 <= absence_floor <= 1.0:
+            raise ValueError("absence_floor must be in [0, 1]")
         super().__init__(**kwargs)
         self.engine, self.weighting = engine, weighting
         self.share_absence, self.trust_floor = share_absence, trust_floor
+        self.absence_update, self.absence_floor = absence_update, absence_floor
+        self.absence_keep = absence_keep
 
     def reset(self, robots, rng):
         super().reset(robots, rng)
         self._robots = robots
         self._out: Dict[Tuple[int, int], dict] = {}     # what each robot broadcasts this step
         self._degree: Dict[int, int] = {}               # robots heard from this step
+        self._applied: Dict[Tuple[int, int], set] = {}  # neighbour checks already used (sender, t_obs)
         self._events: Dict[Tuple[int, int], List[str]] = {}
         self._area = 1.0
 
@@ -349,6 +370,37 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
                        absence_pos=np.array(msg["pos"], float) if newer else belief.absence_pos,
                        absence_radius=float(msg["radius"]) if newer else belief.absence_radius)
 
+    def _truncate_by_absence(self, key, belief: Belief, msg: dict, events: List[str]) -> Belief:
+        """Negative information: the target is not in the disk the neighbour
+        saw empty.  Each check is used once; a check older than my latest
+        sighting says nothing.  Clears the estimate if too little survives."""
+        applied = self._applied.setdefault(key, set())
+        tag = (msg["sender"], float(msg["t_obs"]))
+        if tag in applied or msg["t_obs"] <= belief.last_seen or belief.cov is None:
+            return belief
+        applied.add(tag)
+        if len(applied) > 64:          # forget checks that can no longer apply
+            applied.intersection_update({a for a in applied if a[1] > belief.last_seen})
+        survival, g = truncate_outside_disk(belief.mean, belief.cov, msg["pos"], msg["radius"])
+        if survival >= 1.0:
+            return belief
+        keep = survival
+        if self.absence_keep == "mixture":
+            # same move model as the trust weight: with prob. q the target is still
+            # described by my estimate, else it was moved anywhere in the area A
+            q = float(np.exp(-max(0.0, msg["t_obs"] - belief.last_seen) / self.config.mean_rest))
+            moved = (1.0 - q) * max(0.0, 1.0 - np.pi * msg["radius"] ** 2 / self._area)
+            keep = q * survival / (q * survival + moved) if q * survival + moved > 0 else 0.0
+        if g is None or keep < self.absence_floor:
+            events.append("neighbour_absence")
+            return self._clear_by_absence(belief, msg)
+        newer = msg["t_obs"] > belief.last_absence
+        events.append("neighbour_absence_truncate")
+        return replace(belief, mean=g[0], cov=g[1] + self.config.min_cov * np.eye(2), source="neighbour_absence",
+                       last_absence=msg["t_obs"] if newer else belief.last_absence,
+                       absence_pos=np.array(msg["pos"], float) if newer else belief.absence_pos,
+                       absence_radius=float(msg["radius"]) if newer else belief.absence_radius)
+
     def update_belief(self, robot, target_id, observation, neighbor_messages, t):
         key = (robot.id, target_id)
         events: List[str] = []
@@ -360,9 +412,14 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
         # 1. neighbours' empty checks
         if self.share_absence:
             for a in for_target(neighbor_messages, target_id, ABSENCE):
-                if prev.valid and contradicted_by_absence(prev.mean, prev.last_seen, a["pos"], a["t_obs"], a["radius"]):
-                    prev = self._clear_by_absence(prev, a)
-                    events.append("neighbour_absence")
+                if not prev.valid:
+                    break
+                if self.absence_update == "clear":
+                    if contradicted_by_absence(prev.mean, prev.last_seen, a["pos"], a["t_obs"], a["radius"]):
+                        prev = self._clear_by_absence(prev, a)
+                        events.append("neighbour_absence")
+                    continue
+                prev = self._truncate_by_absence(key, prev, a, events)
 
         # 2. local filter (predict, then update at the same time stamp)
         sighted = observation is not None

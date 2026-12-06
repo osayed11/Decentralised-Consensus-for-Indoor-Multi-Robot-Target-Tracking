@@ -253,3 +253,66 @@ def test_sharing_beats_no_sharing():
 def test_variants_run_under_loss_and_failures(kw):
     m = run(2, strategy="decentralized", strategy_kwargs=kw, packet_loss_prob=0.3, robot_failure_prob=0.5)
     assert np.isfinite(m["rmse_mean"])
+
+
+# ---- neighbours' empty checks as negative information --------------------------
+from sim.consensus import truncate_outside_disk  # noqa: E402
+
+
+def test_truncation_matches_the_gaussian_mass_outside_the_disk():
+    surv, (m, P) = truncate_outside_disk(np.zeros(2), np.eye(2), np.zeros(2), 1.0)
+    assert surv == pytest.approx(np.exp(-0.5), abs=0.02)        # chi-square(2) tail
+    assert np.allclose(m, 0.0, atol=0.05) and np.trace(P) > 2.0  # symmetric: wider, same centre
+    surv, (m, _) = truncate_outside_disk(np.array([1.0, 0.0]), np.eye(2), np.zeros(2), 1.0)
+    assert m[0] > 1.0                                            # pushed away from the empty disk
+    surv, (m, P) = truncate_outside_disk(np.array([10.0, 0.0]), np.eye(2), np.zeros(2), 1.0)
+    assert surv == 1.0 and np.allclose(m, [10.0, 0.0])           # no overlap: unchanged
+    assert truncate_outside_disk(np.zeros(2), 0.01 * np.eye(2), np.zeros(2), 1.0)[1] is None
+
+
+def _absence_setup(**kw):
+    s = DecentralizedConsensusStrategy(**kw)
+    r = Robot(0, np.array([10.0, 10.0]))
+    s.reset([r], np.random.default_rng(0))
+    s.bind(ENV)
+    return s, r
+
+
+def test_uncertain_estimate_is_narrowed_not_cleared_and_each_check_used_once():
+    s, r = _absence_setup()
+    wide = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=5.0, last_seen=5.0)
+    checked = Belief(last_absence=8.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
+    a = messages.absence_message(1, 0, checked, 8.0)
+    r.beliefs[0] = wide
+    b = s.update_belief(r, 0, None, [a], 8.1)
+    assert b.valid and "neighbour_absence_truncate" in s.extra_events(r, 0)
+    assert b.mean[1] > 2.15                              # moved away from the empty disk
+    r.beliefs[0] = b
+    b2 = s.update_belief(r, 0, None, [a], 8.2)           # the same check again: not reapplied
+    assert "neighbour_absence_truncate" not in s.extra_events(r, 0)
+    assert np.linalg.norm(b2.mean - b.mean) < 0.05
+
+
+def test_clear_mode_forgets_an_uncertain_estimate_in_the_disk():
+    s, r = _absence_setup(absence_update="clear")
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=5.0, last_seen=5.0)
+    checked = Belief(last_absence=8.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
+    b = s.update_belief(r, 0, None, [messages.absence_message(1, 0, checked, 8.0)], 8.1)
+    assert not b.valid
+    with pytest.raises(ValueError):
+        DecentralizedConsensusStrategy(absence_update="bogus")
+
+
+def test_mixture_rule_clears_an_old_estimate_but_narrows_a_recent_one():
+    # same overlap with the empty disk; only the age of the last sighting differs
+    checked = Belief(last_absence=100.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
+    a = messages.absence_message(1, 0, checked, 100.0)
+    s, r = _absence_setup()
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=99.0)
+    assert s.update_belief(r, 0, None, [a], 100.1).valid                 # seen 1 s ago: probably still near
+    s, r = _absence_setup()
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0)
+    assert not s.update_belief(r, 0, None, [a], 100.1).valid             # seen 100 s ago: likely moved
+    s, r = _absence_setup(absence_keep="mass")
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0)
+    assert s.update_belief(r, 0, None, [a], 100.1).valid                 # mass rule ignores age

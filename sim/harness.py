@@ -456,6 +456,7 @@ class Simulation:
         out["n_absence_detections"] = n_ev("absence_detected")
         out["n_neighbour_resets"] = n_ev("neighbour_reset")          # reset adopted from a neighbour
         out["n_neighbour_absences"] = n_ev("neighbour_absence")      # cleared by a neighbour's empty check
+        out["n_neighbour_truncations"] = n_ev("neighbour_absence_truncate")  # narrowed by one, not cleared
         disp = [r for r in self.dispatcher.results if r.success is not None]
         # Keep the legacy completed-only rate; expose censoring explicitly.
         out["n_queries_issued"] = len(self.dispatcher.results)

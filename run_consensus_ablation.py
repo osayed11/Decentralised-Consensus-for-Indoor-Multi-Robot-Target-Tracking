@@ -6,6 +6,8 @@ Examples
 --------
   python3 run_consensus_ablation.py --seeds 20
   python3 run_consensus_ablation.py --seeds 5 --scenarios default,large_team --variants full,no_trust
+  python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full \
+      --out results/robustness
   python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv   # re-print only
 
 Writes ``<out>/runs.csv`` (one row per run) and ``<out>/paired.csv`` (paired
@@ -29,7 +31,15 @@ SCENARIOS = {
     "frequent_moves": {"relocation_min": 15.0, "relocation_max": 40.0},
     "harsh_comms": {"comm_range": 4.0, "packet_loss_prob": 0.3},
     "teleport": {"target_motion": "teleport"},
+    # robustness: failures at a fixed time so every method is hit at the same moment;
+    # failure_window_after covers the rest of the run (or the outage)
+    "server_crash": {"coordinator_failure_time": 100.0, "failure_window_after": 200.0},
+    "server_outage": {"coordinator_failure_time": 100.0, "coordinator_downtime": 60.0,
+                      "failure_window_after": 60.0},
+    "robot_crash": {"n_robots": 5, "robot_failures": {0: 100.0, 1: 100.0}, "failure_window_after": 200.0},
 }
+ABLATION_SCENARIOS = ["default", "large_team", "frequent_moves", "harsh_comms", "teleport"]
+ROBUSTNESS_SCENARIOS = ["server_crash", "server_outage", "robot_crash"]
 
 # variant name -> (strategy, strategy_kwargs)
 VARIANTS = {
@@ -42,12 +52,17 @@ VARIANTS = {
     "ci": ("decentralized", {"engine": "ci"}),
     "no_absence": ("decentralized", {"share_absence": False}),
     "no_trust_no_absence": ("decentralized", {"weighting": "none", "share_absence": False}),
+    "absence_clear": ("decentralized", {"absence_update": "clear"}),
+    "absence_mass": ("decentralized", {"absence_keep": "mass"}),
 }
 
 METRICS = ["rmse_mean", "time_all_localised", "reloc_err_mean", "reloc_time_any", "reloc_time_all",
            "reloc_found_all", "n_moves_scored", "n_relocation_resets", "n_neighbour_resets",
-           "n_neighbour_absences", "messages_sent"]
-HEADLINE = ["rmse_mean", "reloc_err_mean", "reloc_time_all"]
+           "n_neighbour_absences", "n_neighbour_truncations", "messages_sent",
+           "coordinator_failure_err_before", "coordinator_failure_err_after", "coordinator_failure_increase",
+           "robot_failure_err_before", "robot_failure_err_after", "robot_failure_increase"]
+HEADLINE = ["rmse_mean", "reloc_err_mean", "reloc_time_all", "coordinator_failure_err_after",
+            "robot_failure_err_after"]
 
 
 def _run(job):
@@ -76,6 +91,8 @@ def paired(runs: pd.DataFrame, ref: str = "full") -> pd.DataFrame:
             for v in p.columns:
                 diff = (p[v] - p[ref]).dropna()
                 n = len(diff)
+                if n == 0:
+                    continue
                 ci = 1.96 * diff.std(ddof=1) / np.sqrt(n) if n > 1 else np.nan
                 out.append({"scenario": scen, "metric": metric, "variant": v, "n": n,
                             "ref_mean": p[ref].mean(), "diff": diff.mean(), "ci95": ci,
@@ -103,7 +120,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--first-seed", type=int, default=0)
-    ap.add_argument("--scenarios", default=",".join(SCENARIOS))
+    ap.add_argument("--scenarios", default=",".join(ABLATION_SCENARIOS),
+                    help="comma list, or 'ablation' / 'robustness' / 'all'")
     ap.add_argument("--variants", default=",".join(VARIANTS))
     ap.add_argument("--config", default="sim/configs/default.yaml")
     ap.add_argument("--out", default="results/consensus_ablation")
@@ -115,7 +133,9 @@ def main() -> None:
         report(pd.read_csv(args.report))
         return
 
-    scenarios, variants = args.scenarios.split(","), args.variants.split(",")
+    groups = {"ablation": ABLATION_SCENARIOS, "robustness": ROBUSTNESS_SCENARIOS, "all": list(SCENARIOS)}
+    scenarios = groups.get(args.scenarios, args.scenarios.split(","))
+    variants = args.variants.split(",")
     bad = [s for s in scenarios if s not in SCENARIOS] + [v for v in variants if v not in VARIANTS]
     if bad:
         sys.exit(f"unknown scenario/variant: {bad}")

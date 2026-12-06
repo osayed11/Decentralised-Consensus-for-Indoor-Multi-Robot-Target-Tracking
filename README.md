@@ -53,6 +53,7 @@ and `paired.csv`, the paired differences from the full method with 95% CIs):
 ```bash
 python3 run_consensus_ablation.py --seeds 20
 python3 run_consensus_ablation.py --seeds 5 --scenarios default,teleport --variants full,no_trust
+python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness
 python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 ```
 
@@ -146,7 +147,15 @@ Trials report `n_absence_detections` next to `n_relocation_resets`.
 
 Each step, each robot:
 
-1. clears its estimate if a neighbour's empty check covers it (sighting older than the check);
+1. uses each new neighbour empty check (newer than its own latest sighting) as
+   negative information: the estimate is conditioned on the target being
+   outside the disk seen empty and moment-matched, so it is pushed out of the
+   disk and widened. It is cleared if the target has more likely been moved
+   elsewhere: with the same move model as the trust weight (still in place
+   with probability q = exp(-age/T_rest), else anywhere in the area), the
+   probability that the estimate still describes the target is
+   q*s / (q*s + (1-q)(1 - disk/area)), s = mass outside the disk; below
+   `absence_floor` (0.5) the estimate is cleared;
 2. runs the shared filter on its own sighting;
 3. predicts its neighbours' estimates (sent last step) to now, dropping any that
    point into an area it found empty;
@@ -173,9 +182,13 @@ Options (`strategy_kwargs`), for the ablations:
 | `engine` | `icf_ms` (default), `icf`, `ci` | `icf`: literal single-round ICF (scales sightings by the team size, overcounts on sparse networks); `ci`: covariance intersection of posteriors |
 | `weighting` | `soft` (default), `hard`, `none` | `hard`: chi-square gate; `none`: plain consensus, no relocation layer |
 | `share_absence` | `true` (default) | `false`: ignore neighbours' empty checks |
+| `absence_update` | `truncate` (default), `clear` | `clear`: the old rule, forget the estimate if its mean is in the empty disk |
+| `absence_keep` | `mixture` (default), `mass` | `mass`: clear only if less than `absence_floor` of the estimate's mass survives, ignoring its age |
+| `absence_floor` | 0.5 (`mixture`), 0.05 (`mass`) | clearing threshold |
 | `trust_floor` | `0.01` | estimates trusted less than this are dropped |
 
-Trials report `n_neighbour_resets` and `n_neighbour_absences` next to
+Trials report `n_neighbour_resets`, `n_neighbour_absences` (cleared) and
+`n_neighbour_truncations` (narrowed, not cleared) next to
 `n_relocation_resets` and `n_absence_detections`.
 
 ## Metrics (accuracy and search efficiency, `sim/metrics.py`)

@@ -29,6 +29,16 @@ Trust weights (``weighting``)
   sightings (see ``trust_weight``).
 * ``"hard"``: 1 if the chi-square gate passes, else 0.
 * ``"none"``: always 1 (plain consensus, no relocation layer).
+
+Neighbours' empty checks (``absence_update``)
+--------------------------------------------
+* ``"truncate"`` (default): negative information.  The target is not in the
+  disk the neighbour saw empty, so the Gaussian is conditioned on "outside the
+  disk" and moment-matched (``truncate_outside_disk``).  An estimate that
+  barely overlaps the disk is left almost unchanged; one that sits inside it
+  is pushed out of it and widened; one with almost no mass left is cleared.
+* ``"clear"``: the old rule, forget the estimate whenever its mean lies in
+  the disk (ablation).
 """
 from __future__ import annotations
 
@@ -38,6 +48,11 @@ import numpy as np
 
 ENGINES = ("icf_ms", "icf", "ci")
 WEIGHTINGS = ("soft", "hard", "none")
+ABSENCE_UPDATES = ("truncate", "clear")
+
+# fixed standard-normal sample for the disk truncation (deterministic, so runs
+# stay reproducible and paired)
+_STD_NORMAL = np.random.default_rng(12345).standard_normal((4096, 2))
 
 Gaussian = Tuple[np.ndarray, np.ndarray]   # (mean, cov)
 
@@ -152,3 +167,28 @@ def kalman_combine(prior: Optional[Gaussian], sighting: Optional[Tuple[np.ndarra
     if not np.any(Y):
         return None
     return _from_info(Y, y)
+
+
+def truncate_outside_disk(mean: np.ndarray, cov: np.ndarray, centre: np.ndarray,
+                          radius: float) -> Tuple[float, Optional[Gaussian]]:
+    """Condition N(mean, cov) on the target lying *outside* the disk
+    (``centre``, ``radius``) and moment-match a Gaussian to the result.
+
+    Returns (survival, (mean, cov)): ``survival`` is the prior probability
+    mass outside the disk; the Gaussian is None if no sample survives.
+    Uses a fixed sample, so it is deterministic."""
+    mean, cov = np.asarray(mean, float), np.asarray(cov, float)
+    L = np.linalg.cholesky(0.5 * (cov + cov.T) + 1e-12 * np.eye(2))
+    # explicit broadcasting: the BLAS matmul raises spurious FP warnings on macOS
+    pts = mean + _STD_NORMAL[:, :1] * L[:, 0] + _STD_NORMAL[:, 1:] * L[:, 1]
+    keep = np.linalg.norm(pts - np.asarray(centre, float), axis=1) > radius
+    survival = float(keep.mean())
+    if survival >= 1.0:
+        return 1.0, (mean, cov)
+    if not keep.any():
+        return 0.0, None
+    kept = pts[keep]
+    m = kept.mean(axis=0)
+    d = kept - m
+    P = np.einsum("ni,nj->ij", d, d) / max(len(kept) - 1, 1)
+    return survival, (m, 0.5 * (P + P.T))
