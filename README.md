@@ -46,6 +46,16 @@ python run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_p
 python run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
 ```
 
+Consensus ablation (every strategy and consensus variant on several scenarios,
+paired by seed, run in parallel; writes `results/consensus_ablation/runs.csv`
+and `paired.csv`, the paired differences from the full method with 95% CIs):
+
+```bash
+python3 run_consensus_ablation.py --seeds 20
+python3 run_consensus_ablation.py --seeds 5 --scenarios default,teleport --variants full,no_trust
+python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
+```
+
 ## Per-step loop (`Simulation.step`)
 
 1. apply scheduled robot failures
@@ -185,6 +195,13 @@ failed robot is excluded from the moment it fails. Per time step:
 | `robot_failure_err_before` / `_after` / `_increase` | survivors' mean error in the 10 s before vs 30 s after each robot failure | failure impact |
 | `robot_failure_recovery_time` / `_recovered` | time until survivors' error is back at the pre-failure level (share that recovered) | failure impact |
 | `coordinator_failure_*` | the same around a server failure, over all alive robots | failure impact |
+| `reloc_err_mean` | team mean error from the start of each move until `relocation_window` (30 s) after the target is put down | relocation handling |
+| `reloc_time_any` / `reloc_time_all` | time from put-down until any / every alive robot is within 1 m; a move not relocalised before the next one counts as the whole interval | relocation handling |
+| `reloc_found_all` / `n_moves_scored` | share of moves every robot relocalised before the next move / number of completed moves | relocation handling |
+
+The whole-run RMSE averages relocation handling away because moves are rare;
+the `reloc_*` metrics score only the time around each move. The moves depend
+only on the seed, so they pair across strategies.
 
 The step logs keep the raw `error` (NaN without a belief) and add `error_eval`
 (the value the metrics use) and `has_belief`.

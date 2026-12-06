@@ -15,7 +15,7 @@ from .dispatch import Dispatcher, DispatchResult
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
-from .metrics import accuracy_metrics, failure_impact_summary
+from .metrics import accuracy_metrics, failure_impact_summary, relocation_summary
 from .robot import Belief, Robot
 from .strategies import CoordinationStrategy, make_strategy
 from .target import Target
@@ -77,6 +77,7 @@ class SimConfig:
     coordinator_downtime: Optional[float] = None      # None = permanent
     failure_window_before: float = 10.0      # s, failure-impact metric windows
     failure_window_after: float = 30.0
+    relocation_window: float = 30.0          # s after a move ends, relocation metrics
     # queries / dispatch
     query_times: List[float] = field(default_factory=list)   # explicit query times
     query_interval: Optional[float] = None                  # or periodic queries
@@ -429,6 +430,8 @@ class Simulation:
             return out
         out.update(accuracy_metrics(df, self.cfg.localised_threshold))
         out.update(failure_impact_summary(df, ev, self.cfg.failure_window_before, self.cfg.failure_window_after))
+        out.update(relocation_summary(df, ev, self.cfg.localised_threshold, self.cfg.relocation_window,
+                                       carried=self.cfg.target_motion == "carried"))
         out["messages_sent"] = self.comm.messages_sent()
         out["messages_delivered"] = self.comm.messages_delivered()
         out["bytes_sent"] = self.comm.bytes_sent()
