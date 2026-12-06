@@ -46,6 +46,15 @@ python run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_p
 python run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
 ```
 
+Report experiments (headline comparison, communication-range, team-size, packet-loss,
+line-of-sight and multi-target sweeps, error around a server crash) and the plots:
+
+```bash
+python3 run_paper_experiments.py --list
+python3 run_paper_experiments.py                  # all, about 35 min on 10 cores
+python3 make_figures.py                           # results/paper/figures/*.png and tables.md
+```
+
 Consensus ablation (every strategy and consensus variant on several scenarios,
 paired by seed, run in parallel; writes `results/consensus_ablation/runs.csv`
 and `paired.csv`, the paired differences from the full method with 95% CIs):
@@ -208,6 +217,7 @@ failed robot is excluded from the moment it fails. Per time step:
 | `robot_failure_err_before` / `_after` / `_increase` | survivors' mean error in the 10 s before vs 30 s after each robot failure | failure impact |
 | `robot_failure_recovery_time` / `_recovered` | time until survivors' error is back at the pre-failure level (share that recovered) | failure impact |
 | `coordinator_failure_*` | the same around a server failure, over all alive robots | failure impact |
+| `nees_mean` / `nees_median` / `nees_frac_in_95` | normalised estimation error d'P⁻¹d over alive robots with an estimate: consistent filter has mean 2, median 1.39, 95% of steps below 5.99 | calibration |
 | `reloc_err_mean` | team mean error from the start of each move until `relocation_window` (30 s) after the target is put down | relocation handling |
 | `reloc_time_any` / `reloc_time_all` | time from put-down until any / every alive robot is within 1 m; a move not relocalised before the next one counts as the whole interval | relocation handling |
 | `reloc_found_all` / `n_moves_scored` | share of moves every robot relocalised before the next move / number of completed moves | relocation handling |

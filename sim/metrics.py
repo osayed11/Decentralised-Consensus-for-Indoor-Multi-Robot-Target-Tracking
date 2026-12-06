@@ -215,3 +215,21 @@ def relocation_summary(df: pd.DataFrame, events: pd.DataFrame, threshold: float 
     for k in keys:
         out[f"reloc_{k}"] = float(rows[k].mean()) if len(rows) else np.nan
     return out
+
+
+CHI2_2DOF_95 = 5.991
+
+
+def consistency_metrics(df: pd.DataFrame) -> Dict[str, float]:
+    """How well each robot's stated uncertainty matches its actual error, over
+    alive robots holding an estimate.  With a consistent filter the normalised
+    error d' P^-1 d is chi-square with 2 dof: mean 2, and 95% of steps below
+    5.99.  ``nees_median`` is robust to the tail after unseen moves; above 2
+    means overconfident, below 2 underconfident."""
+    if "nees" not in df:
+        return {}
+    v = df["nees"].dropna()
+    if v.empty:
+        return {"nees_mean": np.nan, "nees_median": np.nan, "nees_frac_in_95": np.nan}
+    return {"nees_mean": float(v.mean()), "nees_median": float(v.median()),
+            "nees_frac_in_95": float((v <= CHI2_2DOF_95).mean())}

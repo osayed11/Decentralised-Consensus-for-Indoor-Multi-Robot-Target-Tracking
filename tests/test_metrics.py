@@ -119,3 +119,12 @@ def test_summary_has_relocation_metrics():
     s = sim.summary()
     assert s["n_moves_scored"] >= 1
     assert 0.0 <= s["reloc_found_all"] <= 1.0
+
+
+def test_consistency_metrics_on_a_consistent_sample():
+    from sim.metrics import consistency_metrics
+    rng = np.random.default_rng(0)
+    nees = (rng.standard_normal((20000, 2)) ** 2).sum(axis=1)    # chi-square, 2 dof
+    m = consistency_metrics(pd.DataFrame({"nees": nees}))
+    assert m["nees_mean"] == pytest.approx(2.0, abs=0.05)
+    assert m["nees_frac_in_95"] == pytest.approx(0.95, abs=0.01)
