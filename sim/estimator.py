@@ -160,7 +160,8 @@ class Estimator:
         was changed from outside (a consensus step or an adopted message)."""
         st = belief.imm
         if st is None:
-            st = self._imm_init(np.asarray(belief.mean, float), np.asarray(belief.cov, float))
+            p = belief.p_moving if np.isfinite(belief.p_moving) else None   # e.g. from a message
+            st = self._imm_init(np.asarray(belief.mean, float), np.asarray(belief.cov, float), p)
             if belief.velocity is not None:
                 st["x"][1][2:] = belief.velocity
             return st

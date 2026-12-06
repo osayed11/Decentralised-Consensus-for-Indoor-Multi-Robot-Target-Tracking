@@ -272,6 +272,8 @@ class Simulation:
                     self.events.append({"t": t, "event": "relocation_detected", "robot_id": r.id, "target_id": tg.id})
                 if self.strategy.detect_absence(r, tg.id):
                     self.events.append({"t": t, "event": "absence_detected", "robot_id": r.id, "target_id": tg.id})
+                for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
+                    self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
 
         # 5. messaging (stub)
         for r in self.robots:
@@ -449,6 +451,8 @@ class Simulation:
         out["n_relocations"] = int(sum(len(tg.history) for tg in self.targets))
         out["n_relocation_resets"] = n_ev("relocation_detected")
         out["n_absence_detections"] = n_ev("absence_detected")
+        out["n_neighbour_resets"] = n_ev("neighbour_reset")          # reset adopted from a neighbour
+        out["n_neighbour_absences"] = n_ev("neighbour_absence")      # cleared by a neighbour's empty check
         disp = [r for r in self.dispatcher.results if r.success is not None]
         # Keep the legacy completed-only rate; expose censoring explicitly.
         out["n_queries_issued"] = len(self.dispatcher.results)

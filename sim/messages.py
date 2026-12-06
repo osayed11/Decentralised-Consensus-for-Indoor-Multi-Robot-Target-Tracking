@@ -7,6 +7,13 @@ payload has ``type``, ``sender``, ``target_id`` and ``t_sent``.
                  every step.  Centralized: the hub sends the fused estimate back.
     mean (2,), cov (2, 2), last_seen, reset_count, last_absence
     Optional IMM fields: velocity, p_moving, imm (complete mode posterior).
+``belief`` with ``consensus: True``  (decentralised consensus, see
+                 ``consensus_message``): the sender's estimate for this step
+                 WITHOUT its own fresh sighting and, separately, that accepted
+                 sighting, so a receiver can add each sighting exactly once.
+    mean, cov, last_seen, velocity, p_moving   (None / -inf if no prior)
+    z, R, t_obs                                 (None if no accepted sighting)
+    degree = number of robots the sender heard from (for Metropolis weights)
 ``observation``  a raw measurement.  Centralized: robots send these to the hub.
     z (2,), noise_std, t_obs
 ``absence``      "I looked where the target should be and it was not there"
@@ -25,7 +32,7 @@ between robots.
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Iterable, List
+from typing import Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -46,6 +53,26 @@ def belief_message(sender_id: int, target_id: int, belief: Belief, t: float) -> 
     if belief.imm is not None:
         msg.update(imm=deepcopy(belief.imm),
                    velocity=deepcopy(belief.velocity), p_moving=float(belief.p_moving))
+    return msg
+
+
+def consensus_message(sender_id: int, target_id: int, prior: Optional[Belief],
+                      sighting: Optional[Tuple[np.ndarray, np.ndarray, float]], degree: int, t: float) -> dict:
+    """Decentralised consensus payload: ``prior`` is the sender's estimate without
+    its own sighting from this step (or None); ``sighting`` is (z, R, t_obs) of
+    an accepted sighting (or None).  Sending them apart is what lets every receiver add a
+    sighting once without it also arriving inside a fused estimate."""
+    msg = {"type": BELIEF, "consensus": True, "sender": sender_id, "target_id": target_id, "t_sent": t,
+           "degree": int(degree), "mean": None, "cov": None, "last_seen": -np.inf,
+           "velocity": None, "p_moving": float("nan"), "z": None, "R": None, "t_obs": None}
+    if prior is not None and prior.valid:
+        msg.update(mean=np.array(prior.mean, dtype=float), cov=np.array(prior.cov, dtype=float),
+                   last_seen=float(prior.last_seen),
+                   velocity=None if prior.velocity is None else np.array(prior.velocity, dtype=float),
+                   p_moving=float(prior.p_moving))
+    if sighting is not None:
+        z, R, t_obs = sighting
+        msg.update(z=np.array(z, dtype=float), R=np.array(R, dtype=float), t_obs=float(t_obs))
     return msg
 
 

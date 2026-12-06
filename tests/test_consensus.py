@@ -1,0 +1,255 @@
+"""Decentralised hybrid consensus (sim/consensus.py, DecentralizedConsensusStrategy)."""
+import numpy as np
+import pytest
+
+from sim import messages
+from sim.consensus import (covariance_intersection, fuse_priors_and_sightings, metropolis_weights,
+                           trust_weight)
+from sim.environment import Environment
+from sim.harness import SimConfig, Simulation
+from sim.robot import Belief, Robot
+from sim.strategies import DecentralizedConsensusStrategy, IndependentStrategy
+
+SIGMA = 0.3
+DT = 0.1
+ENV = Environment()
+
+
+# ---- pure functions -----------------------------------------------------------
+def test_metropolis_weights_sum_to_one_and_use_the_larger_degree():
+    w_self, w = metropolis_weights(2, {1: 1, 2: 3})
+    assert w[1] == pytest.approx(1 / 3) and w[2] == pytest.approx(1 / 4)
+    assert w_self + sum(w.values()) == pytest.approx(1.0)
+
+
+def test_trust_weight_soft_hard_none():
+    ref = (np.zeros(2), 0.1 * np.eye(2))
+    near = (np.array([0.1, 0.0]), 0.1 * np.eye(2))
+    far = (np.array([8.0, 0.0]), 0.1 * np.eye(2))
+    kw = dict(mean_rest=60.0, area=200.0)
+    assert trust_weight(near, 10.0, ref, 10.0, **kw) == 1.0           # same sighting time
+    assert trust_weight(near, 5.0, ref, 10.0, **kw) > 0.99            # consistent, a bit older
+    assert trust_weight(far, 5.0, ref, 10.0, **kw) < 1e-6             # old and far: target moved
+    # the same distance is trusted less the older the estimate is
+    mid = (np.array([1.5, 0.0]), 0.5 * np.eye(2))
+    assert trust_weight(mid, 9.0, ref, 10.0, **kw) > trust_weight(mid, -50.0, ref, 10.0, **kw)
+    assert trust_weight(far, 5.0, ref, 10.0, mode="hard", **kw) == 0.0
+    assert trust_weight(near, 5.0, ref, 10.0, mode="hard", **kw) == 1.0
+    assert trust_weight(far, 5.0, ref, 10.0, mode="none", **kw) == 1.0
+
+
+def test_averaging_priors_never_adds_information():
+    P = 0.2 * np.eye(2)
+    m, C = fuse_priors_and_sightings([(0.5, np.zeros(2), P), (0.5, np.array([0.2, 0.0]), P)], [])
+    np.testing.assert_allclose(C, P)                    # two copies of the same knowledge: no gain
+    np.testing.assert_allclose(m, [0.1, 0.0])
+
+
+def test_sightings_add_information_once_each():
+    P, R = 0.2 * np.eye(2), SIGMA ** 2 * np.eye(2)
+    _, C = fuse_priors_and_sightings([(1.0, np.zeros(2), P)], [(1.0, np.zeros(2), R)])
+    np.testing.assert_allclose(np.linalg.inv(C), np.linalg.inv(P) + np.linalg.inv(R))
+
+
+def test_covariance_intersection_is_never_more_certain_than_the_best_input():
+    a = (1.0, np.zeros(2), np.diag([0.1, 1.0]))
+    b = (1.0, np.zeros(2), np.diag([1.0, 0.1]))
+    _, C = covariance_intersection([a, b])
+    assert np.trace(C) >= 0.2 - 1e-9
+
+
+# ---- a small hand-built network ---------------------------------------------------
+class Net:
+    """Robots on fixed positions with fixed links; messages arrive one step later."""
+
+    def __init__(self, n, links, rng=0, **kw):
+        self.robots = [Robot(i, np.array([2.0 * i, 0.0])) for i in range(n)]
+        self.s = DecentralizedConsensusStrategy(**kw)
+        self.s.reset(self.robots, np.random.default_rng(rng))
+        self.s.bind(ENV)
+        self.links = {i: set() for i in range(n)}
+        for a, b in links:
+            self.links[a].add(b)
+            self.links[b].add(a)
+        self.t = 0.0
+        self.rng = np.random.default_rng(rng)
+        self.events = []
+
+    def step(self, sightings):
+        """``sightings``: robot id -> true target position it sees this step."""
+        for r in self.robots:
+            z = sightings.get(r.id)
+            z = None if z is None else np.asarray(z, float) + self.rng.normal(0, SIGMA, 2)
+            msgs, r.inbox = r.inbox, []
+            r.beliefs[0] = self.s.update_belief(r, 0, z, msgs, self.t)
+            self.events += [(self.t, r.id, e) for e in self.s.extra_events(r, 0)]
+        for r in self.robots:
+            for _, payload in self.s.get_messages_to_send(r, None, self.robots, self.t):
+                for j in self.links[r.id]:
+                    self.robots[j].inbox.append(payload)
+        self.t += DT
+
+    def belief(self, i):
+        return self.robots[i].beliefs.get(0, Belief())
+
+
+def test_isolated_robot_matches_its_own_filter():
+    """No neighbour information: exactly the independent strategy."""
+    net = Net(1, [])
+    ind = IndependentStrategy()
+    r = Robot(0, np.zeros(2))
+    ind.reset([r], np.random.default_rng(0))
+    ind.bind(ENV)
+    rng = np.random.default_rng(5)
+    for k in range(60):
+        z = np.array([3.0, 0.0]) + rng.normal(0, SIGMA, 2)
+        net.robots[0].beliefs[0] = net.s.update_belief(net.robots[0], 0, z, [], k * DT)
+        r.beliefs[0] = ind.update_belief(r, 0, z, [], k * DT)
+    np.testing.assert_allclose(net.belief(0).mean, r.beliefs[0].mean)
+    np.testing.assert_allclose(net.belief(0).cov, r.beliefs[0].cov)
+
+
+def test_a_sighting_spreads_one_hop_per_step():
+    net = Net(4, [(0, 1), (1, 2), (2, 3)])            # a line
+    target = np.array([3.0, 10.0])                     # out of every robot's own view
+    net.step({0: target})                              # robot 0 sees it once
+    got = [net.belief(i).valid for i in range(4)]
+    assert got == [True, False, False, False]
+    for hop in (1, 2, 3):
+        net.step({})
+        assert net.belief(hop).valid and np.linalg.norm(net.belief(hop).mean - target) < 1.5
+        assert all(not net.belief(i).valid for i in range(hop + 1, 4))
+
+
+def test_no_robot_becomes_more_certain_than_all_sightings_together():
+    """Robot 0 sees the target every step; robot 1 never does.  Neither may be
+    more certain than a filter that had every sighting exactly once."""
+    net = Net(2, [(0, 1)], model="static", process_noise=0.0)
+    target = np.array([2.0, 10.0])
+    n = 80
+    for _ in range(n):
+        net.step({0: target})
+    best = SIGMA ** 2 / n                              # all n sightings fused once
+    for i in range(2):
+        assert net.belief(i).cov[0, 0] >= 0.95 * best
+
+
+def test_literal_icf_overcounts_a_sparse_network():
+    """The ablation: single-round ICF multiplies sightings by N, so with the
+    same data it claims more certainty than the sightings justify."""
+    target = np.array([2.0, 10.0])
+    res = {}
+    for engine in ("icf_ms", "icf"):
+        net = Net(3, [(0, 1)], model="static", process_noise=0.0, engine=engine)
+        for _ in range(30):
+            net.step({0: target})
+        res[engine] = net.belief(1).cov[0, 0]
+    assert res["icf"] < res["icf_ms"]
+    assert res["icf"] < SIGMA ** 2 / 30                 # more certain than all sightings together
+
+
+def test_relocation_newer_information_wins_and_is_logged():
+    """Robot 1 is confident about the old spot (static filter); robot 0 sees the
+    target far away.  Robot 1 must drop its estimate rather than average it."""
+    net = Net(2, [(0, 1)], model="static", process_noise=0.0)
+    old, new = np.array([2.0, 10.0]), np.array([16.0, 10.0])
+    for _ in range(30):
+        net.step({0: old, 1: old})                     # both know the old position
+    for _ in range(50):
+        net.step({})                                   # 5 s unseen: the target is carried away
+    for _ in range(3):
+        net.step({0: new})                             # robot 0 finds it far away
+    net.step({})
+    assert np.linalg.norm(net.belief(1).mean - new) < 1.0
+    assert any(i == 1 and e == "neighbour_reset" for _, i, e in net.events)
+
+
+def test_without_the_relocation_layer_stale_estimates_pull_the_team_back():
+    old, new = np.array([2.0, 10.0]), np.array([16.0, 10.0])
+    final = {}
+    for weighting in ("soft", "none"):
+        net = Net(3, [(0, 1), (1, 2)], weighting=weighting, model="static", process_noise=0.0)
+        for _ in range(50):
+            net.step({1: old, 2: old})                 # robots 1 and 2 are sure it is at the old spot
+        for _ in range(3):                             # robot 0 sees it somewhere else (3 in a row:
+            net.step({0: new})                         # one far sighting is withheld as a possible outlier)
+        net.step({})
+        final[weighting] = np.linalg.norm(net.belief(1).mean - new)
+    assert final["soft"] < 1.0
+    assert final["none"] > 2.0 * final["soft"]
+
+
+def test_neighbour_empty_check_clears_a_stale_estimate_but_not_a_newer_one():
+    s = DecentralizedConsensusStrategy()
+    r = Robot(0, np.array([10.0, 10.0]))
+    s.reset([r], np.random.default_rng(0))
+    s.bind(ENV)
+    stale = Belief(mean=np.array([2.0, 2.0]), cov=0.1 * np.eye(2), timestamp=5.0, last_seen=5.0)
+    checked = Belief(last_absence=8.0, absence_pos=np.array([2.0, 2.5]), absence_radius=2.4)
+    a = messages.absence_message(1, 0, checked, 8.0)
+    r.beliefs[0] = stale
+    b = s.update_belief(r, 0, None, [a], 8.1)
+    assert not b.valid and b.last_absence == 8.0 and "neighbour_absence" in s.extra_events(r, 0)
+    newer = Belief(mean=np.array([2.0, 2.0]), cov=0.1 * np.eye(2), timestamp=9.0, last_seen=9.0)
+    r.beliefs[0] = newer
+    assert s.update_belief(r, 0, None, [a], 9.1).valid
+    off = DecentralizedConsensusStrategy(share_absence=False)
+    off.reset([r], np.random.default_rng(0))
+    off.bind(ENV)
+    r.beliefs[0] = stale
+    assert off.update_belief(r, 0, None, [a], 8.1).valid
+
+
+def test_a_single_far_sighting_is_not_shared_until_confirmed():
+    """With the default of 3 outliers in a row, one far sighting is withheld
+    locally and not broadcast, so it cannot reset the team on its own."""
+    net = Net(2, [(0, 1)], model="static", process_noise=0.0)
+    for _ in range(30):
+        net.step({0: [2.0, 10.0], 1: [2.0, 10.0]})
+    net.step({0: [16.0, 10.0]})
+    net.step({})
+    assert np.linalg.norm(net.belief(1).mean - [2.0, 10.0]) < 0.5
+
+
+def test_messages_carry_prior_and_sighting_separately():
+    net = Net(2, [(0, 1)])
+    net.step({0: [3.0, 10.0]})                         # first sighting: no estimate before it
+    msg = [m for m in net.robots[1].inbox if m.get("consensus")][0]
+    assert msg["mean"] is None and msg["z"] is not None and msg["degree"] == 0
+    net.step({0: [3.0, 10.0]})                         # robot 1 now has an estimate and sends it
+    net.step({0: [3.0, 10.0]})
+    msg = [m for m in net.robots[1].inbox if m.get("consensus") and m["sender"] == 0][0]
+    assert msg["mean"] is not None and msg["z"] is not None and msg["degree"] == 1
+
+
+def test_bad_options_rejected():
+    for kw in ({"engine": "admm"}, {"weighting": "fuzzy"}, {"trust_floor": 1.5}):
+        with pytest.raises(ValueError):
+            DecentralizedConsensusStrategy(**kw)
+
+
+# ---- full simulation ---------------------------------------------------------------
+def run(seed, **kw):
+    cfg = SimConfig(time_limit=120.0, query_interval=None, **kw)
+    sim = Simulation(cfg, seed=seed)
+    sim.run()
+    return sim.summary()
+
+
+def test_tiny_radio_range_reduces_to_the_independent_strategy():
+    a = run(1, strategy="independent")
+    b = run(1, strategy="decentralized", comm_range=0.01)
+    assert a["rmse_mean"] == pytest.approx(b["rmse_mean"])
+
+
+def test_sharing_beats_no_sharing():
+    ind = np.mean([run(s, strategy="independent")["rmse_mean"] for s in range(3)])
+    dec = np.mean([run(s, strategy="decentralized", comm_range=10.0)["rmse_mean"] for s in range(3)])
+    assert dec < ind
+
+
+@pytest.mark.parametrize("kw", [{"engine": "icf"}, {"engine": "ci"}, {"weighting": "hard"},
+                                {"weighting": "none"}, {"share_absence": False}, {"model": "static"}])
+def test_variants_run_under_loss_and_failures(kw):
+    m = run(2, strategy="decentralized", strategy_kwargs=kw, packet_loss_prob=0.3, robot_failure_prob=0.5)
+    assert np.isfinite(m["rmse_mean"])

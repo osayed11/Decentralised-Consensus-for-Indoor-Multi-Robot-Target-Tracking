@@ -2,8 +2,8 @@
 
 2D simulation of N robots searching for and tracking K relocating targets in an
 indoor floor plan.  Built to the spec in `simulation-spec.md`.  The simulation
-infrastructure, independent estimation, and centralized fusion are implemented.
-Decentralized consensus and belief-based dispatch selection remain unfinished.
+infrastructure, independent estimation, centralized fusion and decentralized
+hybrid consensus are implemented. Belief-based dispatch selection remains unfinished.
 
 ## What is complete vs. stubbed
 
@@ -18,12 +18,15 @@ Decentralized consensus and belief-based dispatch selection remain unfinished.
 | `sim/harness.py` | complete | `SimConfig` (YAML/JSON/dataclass), `Simulation` step loop, `run_trials`, `run_sweep`, CSV logs, mean/std/95% CI aggregation |
 | `sim/estimator.py`, `sim/messages.py` | complete | shared resting/carried (IMM) filter, or the single static Kalman filter, with innovation gating and belief reset; agreed message formats |
 | `sim/visualize.py` | complete | 2D view (robots, sensor circles, true target, beliefs + covariance ellipses, comm edges), animation / frame export, result plots |
-| **`sim/strategies.py`** | **partly done** | All three strategies run the shared estimator (`sim/estimator.py`); `independent` and `centralized` are implemented. **TODO**: decentralized consensus update (messages are already broadcast). See `SHARED_COMPONENTS.md` |
+| `sim/strategies.py`, `sim/consensus.py` | complete | All three strategies run the shared estimator (`sim/estimator.py`); `independent`, `centralized` and `decentralized` (hybrid consensus, see below) are implemented. See `SHARED_COMPONENTS.md` |
 | `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `SHARED_COMPONENTS.md` |
 | **`sim/dispatch.py::select_robot_for_dispatch`** | **STUB** | Placeholder: nearest alive robot by *true* distance (cheats on purpose so the pipeline runs) |
 
 Everything marked `TODO (research team)` in the source is yours to replace.
-Nothing outside those three places needs to change to drop in real algorithms.
+
+Gate default: a relocation reset needs 3 outlier sightings in a row
+(`strategy_kwargs: {confirm: 3}`); one far sighting is withheld, not fused.
+
 
 ## Install / run
 
@@ -121,13 +124,49 @@ a shared position-and-velocity state, plus the probability of each mode.
 The sensor never misses a target that is in range, so when a robot's believed
 position is well inside its view (80% of sensor range, and visible if
 line-of-sight sensing is on) and the target is not there, the shared estimator
-clears the belief: the target teleports to a random spot, so the old position
+clears the belief: a moved target lands at a random spot, so the old position
 says nothing about the new one. The robot keeps a record of the check (when, and
 the area it saw empty) so a neighbour's older belief pointing into that area is
 recognised as stale. Decentralised robots share the check as an `absence`
 message while they have no belief. A cleared robot is scored as guessing the
 building centre (see Metrics). Switch off with `strategy_kwargs: {absence: false}`.
 Trials report `n_absence_detections` next to `n_relocation_resets`.
+
+## Decentralised hybrid consensus (`sim/strategies.py`, `sim/consensus.py`)
+
+Each step, each robot:
+
+1. clears its estimate if a neighbour's empty check covers it (sighting older than the check);
+2. runs the shared filter on its own sighting;
+3. predicts its neighbours' estimates (sent last step) to now, dropping any that
+   point into an area it found empty;
+4. **relocation-aware layer:** the reference is whatever rests on the newest
+   sighting; fresh sightings are gated against it; estimates get a trust weight
+   (probability they still describe the target, from their disagreement with the
+   reference and the time between the sightings); estimates trusted less than
+   `trust_floor` are dropped, and if that drops the robot's own it has reset to
+   its neighbours' information (`neighbour_reset` event);
+5. **fusion:** trust-weighted Metropolis average of the estimates in information
+   form, plus every kept fresh sighting added once;
+6. broadcasts its fused estimate **without** its own fresh sighting, plus that
+   sighting separately (each receiver adds it once; information moves one hop per
+   step), or its empty check if it has no estimate.
+
+No sighting is ever counted more than once, the team size is not needed, an
+isolated robot behaves exactly like the independent strategy, and on a fully
+connected network every robot fuses the same information.
+
+Options (`strategy_kwargs`), for the ablations:
+
+| Option | Values | |
+|---|---|---|
+| `engine` | `icf_ms` (default), `icf`, `ci` | `icf`: literal single-round ICF (scales sightings by the team size, overcounts on sparse networks); `ci`: covariance intersection of posteriors |
+| `weighting` | `soft` (default), `hard`, `none` | `hard`: chi-square gate; `none`: plain consensus, no relocation layer |
+| `share_absence` | `true` (default) | `false`: ignore neighbours' empty checks |
+| `trust_floor` | `0.01` | estimates trusted less than this are dropped |
+
+Trials report `n_neighbour_resets` and `n_neighbour_absences` next to
+`n_relocation_resets` and `n_absence_detections`.
 
 ## Metrics (accuracy and search efficiency, `sim/metrics.py`)
 
@@ -174,7 +213,7 @@ Key ones: `n_robots`, `n_targets`, `strategy`, `strategy_kwargs`, `max_speed`, `
 ## Implementing the research logic
 
 * **Strategies** (`sim/strategies.py`): override `update_belief`, `detect_relocation`,
-  `get_messages_to_send`. `neighbor_messages` is the list of payload dicts delivered
+  `get_messages_to_send` (and optionally `extra_events` to log extra per-robot events). `neighbor_messages` is the list of payload dicts delivered
   to `robot.inbox` since the previous step. Return a `Belief(mean, cov, timestamp, source)`.
 * **Comms** (`sim/comms.py`): `build_graph` should add an edge when
   `distance <= comm_range` between alive robots; `send_message` should check the edge,
