@@ -316,3 +316,73 @@ def test_mixture_rule_clears_an_old_estimate_but_narrows_a_recent_one():
     s, r = _absence_setup(absence_keep="mass")
     r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0)
     assert s.update_belief(r, 0, None, [a], 100.1).valid                 # mass rule ignores age
+
+
+# ---- centralised with the same empty-check rule, broadcast period, KCF ---------
+from sim.strategies import CentralizedStrategy, KCFStrategy  # noqa: E402
+
+
+def test_centralised_truncate_narrows_where_the_old_rule_clears():
+    checked = Belief(last_absence=8.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
+    a = messages.absence_message(99, 0, checked, 8.0)
+    belief = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=7.0, last_seen=7.0)
+    out = {}
+    for mode in ("clear", "truncate"):
+        s = CentralizedStrategy(absence_update=mode)
+        s.reset([Robot(0, np.array([10.0, 10.0]))], np.random.default_rng(0))
+        s.bind(ENV)
+        out[mode] = s._receive_absence(belief, a)
+    assert not out["clear"].valid
+    assert out["truncate"].valid and out["truncate"].mean[1] > 2.1      # pushed out of the disk
+    s = CentralizedStrategy(absence_update="truncate")
+    s.reset([Robot(0, np.array([10.0, 10.0]))], np.random.default_rng(0))
+    s.bind(ENV)
+    again = s._receive_absence(out["truncate"], a)                      # the same check twice: no change
+    np.testing.assert_allclose(again.mean, out["truncate"].mean)
+    old = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=0.0, last_seen=0.0)
+    late = Belief(last_absence=100.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
+    assert not s._receive_absence(old, messages.absence_message(99, 0, late, 100.0)).valid      # seen long ago: likely moved
+
+
+def test_broadcast_period_sends_sightings_at_once_and_estimates_on_schedule():
+    net = Net(2, [(0, 1)], broadcast_period=1.0)
+    sent = []
+    for k in range(30):
+        net.step({0: np.array([1.0, 8.0])} if k < 3 else {})
+        sent.append(net.s._last_prior_sent.get((0, 0), None))
+    s = Net(2, [(0, 1)])
+    r = s.robots[0]
+    s.step({0: np.array([1.0, 8.0])})
+    # sightings always go out, even between estimate broadcasts
+    assert s.s.get_messages_to_send(r, None, s.robots, 0.0)
+    slow = Net(1, [], broadcast_period=1.0)
+    slow.step({0: np.array([1.0, 8.0])})
+    n = 0
+    for k in range(20):
+        slow.step({})
+        n += len(slow.s.get_messages_to_send(slow.robots[0], None, slow.robots, slow.t))
+    assert n <= 3                                                       # about one per second of 2 s (DT-dependent)
+    with pytest.raises(ValueError):
+        DecentralizedConsensusStrategy(broadcast_period=-1.0)
+
+
+def test_kcf_isolated_robot_equals_independent_and_neighbour_sighting_helps():
+    k = KCFStrategy()
+    ind = IndependentStrategy()
+    ra, rb = Robot(0, np.zeros(2)), Robot(0, np.zeros(2))
+    for st, r in ((k, ra), (ind, rb)):
+        st.reset([r], np.random.default_rng(0))
+        st.bind(ENV)
+    rng = np.random.default_rng(5)
+    for i in range(40):
+        z = np.array([3.0, 0.0]) + rng.normal(0, SIGMA, 2)
+        ra.beliefs[0] = k.update_belief(ra, 0, z, [], i * DT)
+        rb.beliefs[0] = ind.update_belief(rb, 0, z, [], i * DT)
+    np.testing.assert_allclose(ra.beliefs[0].mean, rb.beliefs[0].mean)
+    # a neighbour's sighting reaches a robot that has seen nothing
+    r2 = Robot(1, np.array([2.0, 0.0]))
+    k.reset([r2], np.random.default_rng(0))
+    k.bind(ENV)
+    msg = messages.consensus_message(0, 0, None, (np.array([3.0, 8.0]), SIGMA ** 2 * np.eye(2), 0.0), 1, 0.0)
+    b = k.update_belief(r2, 0, None, [msg], 0.1)
+    assert b.valid and np.linalg.norm(b.mean - [3.0, 8.0]) < 0.5

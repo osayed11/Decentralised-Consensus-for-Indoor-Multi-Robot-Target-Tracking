@@ -14,9 +14,11 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-COLOURS = {"independent": "#888888", "centralized": "#d95f02", "decentralized": "#1b9e77"}
-LABELS = {"independent": "Independent", "centralized": "Centralised", "decentralized": "Decentralised (ours)"}
-ORDER = ["independent", "centralized", "decentralized"]
+COLOURS = {"independent": "#888888", "centralized": "#d95f02", "centralized_clear": "#e6ab02",
+           "kcf": "#7570b3", "decentralized": "#1b9e77"}
+LABELS = {"independent": "Independent", "centralized": "Centralised", "centralized_clear": "Centralised (clear rule)",
+          "kcf": "KCF", "decentralized": "Decentralised (ours)"}
+ORDER = ["independent", "centralized", "centralized_clear", "kcf", "decentralized"]
 
 
 def _ci(x: pd.Series) -> float:
@@ -107,7 +109,8 @@ def main() -> None:
     # 2-5. sweeps
     for name, xlabel, numeric in (("range", "communication range (m)", True),
                                   ("teamsize", "number of robots", True),
-                                  ("loss", "packet-loss probability", True)):
+                                  ("loss", "packet-loss probability", True),
+                                  ("carryspeed", "carry speed (m/s)", False)):
         df = _read(args.dir, name)
         if df is None:
             continue
@@ -126,6 +129,30 @@ def main() -> None:
         g = ts.groupby(["condition", "strategy"], sort=False)[["messages_sent", "bytes_sent"]].mean().round(0)
         md.append("### team size: communication cost per run (mean)\n\n" + g.reset_index().to_markdown(index=False) + "\n")
 
+    # message-rate trade-off: error against messages
+    rate = _read(args.dir, "rate")
+    if rate is not None:
+        fig, axes = plt.subplots(1, rate.condition.nunique(), figsize=(4.6 * rate.condition.nunique(), 3.4), squeeze=False)
+        for ax, (cond, d) in zip(axes[0], rate.groupby("condition", sort=False)):
+            g = d.groupby("strategy")[["messages_sent", "rmse_mean"]].mean()
+            for s_name, row in g.iterrows():
+                col = COLOURS.get(s_name, COLOURS["decentralized"])
+                ax.scatter(row.messages_sent, row.rmse_mean, color=col, s=30,
+                           marker="o" if s_name in COLOURS else "s")
+                ax.annotate(s_name.replace("decentralized_p", "every ").replace("decentralized", "every step")
+                            .replace("centralized", "centralised").replace("independent", "independent"),
+                            (row.messages_sent, row.rmse_mean), fontsize=6, xytext=(3, 3), textcoords="offset points")
+            ax.set_xlabel("messages sent per run")
+            ax.set_ylabel("RMSE (m)")
+            ax.set_title(cond, fontsize=9)
+            ax.grid(alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(os.path.join(fig_dir, "rate_tradeoff.png"), dpi=200)
+        plt.close(fig)
+        g = rate.groupby(["condition", "strategy"], sort=False)[["rmse_mean", "messages_sent", "bytes_sent"]].mean().round(2)
+        md.append("### broadcast rate: error against communication cost (means)\n\n"
+                  + g.reset_index().to_markdown(index=False) + "\n")
+
     # 6. headline, los, multi-target tables
     for name in ("headline", "los", "multitarget"):
         df = _read(args.dir, name)
@@ -138,6 +165,7 @@ def main() -> None:
 
     # 7. calibration
     frames = [d for d in (_read(args.dir, n) for n in ("headline", "range", "teamsize")) if d is not None]
+    frames = [f for f in frames]
     if frames:
         allr = pd.concat(frames)
         cal = allr.groupby("strategy")[["nees_mean", "nees_median", "nees_frac_in_95"]].mean().reindex(ORDER).round(2)

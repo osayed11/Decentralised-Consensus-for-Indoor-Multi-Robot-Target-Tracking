@@ -195,6 +195,19 @@ Options (`strategy_kwargs`), for the ablations:
 | `absence_keep` | `mixture` (default), `mass` | `mass`: clear only if less than `absence_floor` of the estimate's mass survives, ignoring its age |
 | `absence_floor` | 0.5 (`mixture`), 0.05 (`mass`) | clearing threshold |
 | `trust_floor` | `0.01` | estimates trusted less than this are dropped |
+| `broadcast_period` | `0` | seconds between estimate broadcasts (0 = every step); fresh sightings are always sent at once |
+
+The centralised strategy accepts the same empty-check rule
+(`strategy_kwargs: {absence_update: truncate}`; default `clear`, the original
+rule). Without it the centralised baseline is handicapped: its clients forget
+the estimate on any empty check, which costs about 0.4 m on a carried target.
+The report experiments use `truncate` for the main centralised comparator and
+`clear` as a separate row.
+
+`kcf` is a Kalman Consensus Filter baseline (Olfati-Saber 2007): neighbourhood
+measurement fusion plus a consensus term on the estimates, with no relocation
+handling, no empty-check sharing, and no protection against counting a
+sighting twice.
 
 Trials report `n_neighbour_resets`, `n_neighbour_absences` (cleared) and
 `n_neighbour_truncations` (narrowed, not cleared) next to

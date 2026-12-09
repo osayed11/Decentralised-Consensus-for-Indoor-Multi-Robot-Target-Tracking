@@ -24,20 +24,35 @@ from sim.harness import SimConfig, Simulation, load_environment
 from sim.metrics import per_step
 
 BASE = "sim/configs/default.yaml"
-STRATS = {"independent": ("independent", {}), "centralized": ("centralized", {}),
-          "decentralized": ("decentralized", {})}
+# "centralized" is the strongest comparator: the same empty-check rule as ours.
+# "centralized_clear" is the original rule (clear the estimate on any empty check).
+STRATS = {"independent": ("independent", {}),
+          "centralized": ("centralized", {"absence_update": "truncate"}),
+          "centralized_clear": ("centralized", {}),
+          "kcf": ("kcf", {}),
+          "decentralized": ("decentralized", {}),
+          "decentralized_p0.5": ("decentralized", {"broadcast_period": 0.5}),
+          "decentralized_p1": ("decentralized", {"broadcast_period": 1.0}),
+          "decentralized_p2": ("decentralized", {"broadcast_period": 2.0}),
+          "decentralized_p5": ("decentralized", {"broadcast_period": 5.0})}
+MAIN = ["independent", "centralized", "decentralized"]
 CRASH = {"coordinator_failure_time": 100.0, "failure_window_after": 200.0}
 
 # name -> (conditions, strategies, default seeds).  A condition is (label, overrides).
 EXPERIMENTS = {
     "headline": ([("default", {}), ("server_crash", CRASH), ("teleport", {"target_motion": "teleport"})],
-                 list(STRATS), 50),
-    "range": ([(f"{rc:g}", {"comm_range": rc}) for rc in (4, 6, 8, 10, 15)], list(STRATS), 20),
-    "teamsize": ([(str(n), {"n_robots": n}) for n in (3, 5, 8, 10)], list(STRATS), 20),
-    "loss": ([(f"{p:g}", {"packet_loss_prob": p}) for p in (0.0, 0.1, 0.2, 0.4, 0.6)], list(STRATS), 20),
+                 MAIN + ["centralized_clear", "kcf"], 50),
+    "range": ([(f"{rc:g}", {"comm_range": rc}) for rc in (4, 6, 8, 10, 15)], MAIN + ["kcf"], 20),
+    "teamsize": ([(str(n), {"n_robots": n}) for n in (3, 5, 8, 10)], MAIN + ["kcf"], 20),
+    "loss": ([(f"{p:g}", {"packet_loss_prob": p}) for p in (0.0, 0.1, 0.2, 0.4, 0.6)], MAIN, 20),
     "los": ([("default_los", {"use_line_of_sight": True}),
-             ("server_crash_los", dict(CRASH, use_line_of_sight=True))], list(STRATS), 20),
-    "multitarget": ([("2", {"n_targets": 2}), ("3", {"n_targets": 3})], list(STRATS), 10),
+             ("server_crash_los", dict(CRASH, use_line_of_sight=True))], MAIN, 20),
+    "multitarget": ([("2", {"n_targets": 2}), ("3", {"n_targets": 3})], MAIN, 10),
+    "carryspeed": ([("0.6", {"carry_speed": 0.6}), ("1.2", {"carry_speed": 1.2}), ("2.4", {"carry_speed": 2.4}),
+                    ("teleport", {"target_motion": "teleport"})], MAIN, 20),
+    "rate": ([("default", {}), ("teamsize8", {"n_robots": 8})],
+             ["independent", "centralized", "decentralized", "decentralized_p0.5", "decentralized_p1",
+              "decentralized_p2", "decentralized_p5"], 20),
 }
 METRICS = ["rmse_mean", "rmse_worst", "frac_robots_localised", "time_all_localised", "search_success_all",
            "reloc_err_mean", "reloc_time_all", "reloc_found_all", "n_moves_scored",

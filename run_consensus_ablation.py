@@ -44,7 +44,9 @@ ROBUSTNESS_SCENARIOS = ["server_crash", "server_outage", "robot_crash"]
 # variant name -> (strategy, strategy_kwargs)
 VARIANTS = {
     "independent": ("independent", {}),
-    "centralized": ("centralized", {}),
+    "centralized": ("centralized", {"absence_update": "truncate"}),   # same empty-check rule as ours
+    "centralized_clear": ("centralized", {}),                         # the original rule
+    "kcf": ("kcf", {}),
     "full": ("decentralized", {}),
     "no_trust": ("decentralized", {"weighting": "none"}),
     "hard_gate": ("decentralized", {"weighting": "hard"}),
