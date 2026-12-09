@@ -11,6 +11,7 @@ from sim.strategies import CentralizedStrategy
 
 def setup_strategy(**kwargs):
     robots = [Robot(i, np.array([2.0 + i, 2.0])) for i in range(3)]
+    kwargs.setdefault("confirm", 1)   # these tests check reset mechanics with one outlier (default is 3)
     strategy = CentralizedStrategy(**kwargs)
     strategy.reset(robots, np.random.default_rng(0))
     return strategy, robots, CommunicationLayer()

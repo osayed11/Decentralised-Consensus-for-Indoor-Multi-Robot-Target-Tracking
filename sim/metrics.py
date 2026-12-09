@@ -147,3 +147,89 @@ def failure_impact_summary(df: pd.DataFrame, events: pd.DataFrame, before: float
             out[f"{kind}_failure_{col}"] = float(sel[col].mean()) if len(sel) else np.nan
         out[f"{kind}_failure_recovered"] = float(sel["recovery_time"].notna().mean()) if len(sel) else np.nan
     return out
+
+
+def relocation_impact(df: pd.DataFrame, events: pd.DataFrame, threshold: float = 1.0,
+                      window: float = 30.0, carried: bool = True) -> List[Dict[str, float]]:
+    """One row per target move, to measure relocation handling (the whole-run
+    RMSE averages it away because moves are rare).
+
+    A move starts at its ``relocation`` event (t_start) and ends at the
+    matching ``arrival`` (t_end; equal to t_start for teleports).  Its interval
+    runs until the target's next move starts or the trial ends (t_next).
+
+    ``err_mean``  = mean team error over [t_start, min(t_end + window, t_next)),
+                    i.e. while the target is carried and just after it is put down;
+    ``time_any`` / ``time_all`` = time from t_end until the best / worst alive
+                    robot is within ``threshold``, censored at t_next - t_end
+                    (restricted mean: a move never relocalised counts as the
+                    whole time available);
+    ``found_any`` / ``found_all`` = 1 if that happened before t_next.
+    Moves whose carry had not finished by the end of the trial are skipped.
+    The set of moves depends only on the seed, so rows pair across strategies.
+    """
+    if events is None or events.empty or df.empty or "event" not in events:
+        return []
+    steps = per_step(df, threshold)
+    if steps.empty:
+        return []
+    t_end_trial = float(steps["t"].max())
+    rows = []
+    for tid in steps["target_id"].unique():
+        s = steps[steps["target_id"] == tid].set_index("t").sort_index()
+        ev = events[events.get("target_id") == tid] if "target_id" in events else events.iloc[0:0]
+        starts = np.sort(ev.loc[ev["event"] == "relocation", "t"].to_numpy(float))
+        arrivals = np.sort(ev.loc[ev["event"] == "arrival", "t"].to_numpy(float))
+        for k, t0 in enumerate(starts):
+            last = k + 1 == len(starts)
+            t_next = np.inf if last else float(starts[k + 1])   # last move: up to and including the final step
+            if carried:
+                after = arrivals[(arrivals >= t0) & (arrivals <= t_next)]
+                if not len(after):
+                    continue                    # still being carried at the end
+                t1 = float(after[0])
+            else:
+                t1 = float(t0)                  # teleport
+            if t1 >= t_next or t1 >= t_end_trial:
+                continue
+            win = s[(s.index >= t0) & (s.index < min(t1 + window, t_next))]
+            post = s[(s.index >= t1) & (s.index < t_next)]
+            avail = (t_end_trial if last else t_next) - t1
+            row = {"target_id": tid, "t_start": float(t0), "t_end": t1, "available": avail,
+                   "err_mean": float(win["mean"].mean()) if len(win) else np.nan}
+            for name, col in (("any", "best"), ("all", "worst")):
+                hit = post[post[col] <= threshold]
+                found = len(hit) > 0
+                row[f"found_{name}"] = float(found)
+                row[f"time_{name}"] = float(hit.index[0] - t1) if found else avail
+            rows.append(row)
+    return rows
+
+
+def relocation_summary(df: pd.DataFrame, events: pd.DataFrame, threshold: float = 1.0,
+                       window: float = 30.0, carried: bool = True) -> Dict[str, float]:
+    """Per-trial means of ``relocation_impact`` rows (NaN if no completed move)."""
+    rows = pd.DataFrame(relocation_impact(df, events, threshold, window, carried))
+    keys = ("err_mean", "time_any", "time_all", "found_any", "found_all")
+    out: Dict[str, float] = {"n_moves_scored": int(len(rows))}
+    for k in keys:
+        out[f"reloc_{k}"] = float(rows[k].mean()) if len(rows) else np.nan
+    return out
+
+
+CHI2_2DOF_95 = 5.991
+
+
+def consistency_metrics(df: pd.DataFrame) -> Dict[str, float]:
+    """How well each robot's stated uncertainty matches its actual error, over
+    alive robots holding an estimate.  With a consistent filter the normalised
+    error d' P^-1 d is chi-square with 2 dof: mean 2, and 95% of steps below
+    5.99.  ``nees_median`` is robust to the tail after unseen moves; above 2
+    means overconfident, below 2 underconfident."""
+    if "nees" not in df:
+        return {}
+    v = df["nees"].dropna()
+    if v.empty:
+        return {"nees_mean": np.nan, "nees_median": np.nan, "nees_frac_in_95": np.nan}
+    return {"nees_mean": float(v.mean()), "nees_median": float(v.median()),
+            "nees_frac_in_95": float((v <= CHI2_2DOF_95).mean())}

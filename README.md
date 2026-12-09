@@ -2,8 +2,8 @@
 
 2D simulation of N robots searching for and tracking K relocating targets in an
 indoor floor plan.  Built to the spec in `simulation-spec.md`.  The simulation
-infrastructure, independent estimation, and centralized fusion are implemented.
-Decentralized consensus and belief-based dispatch selection remain unfinished.
+infrastructure, independent estimation, centralized fusion and decentralized
+hybrid consensus are implemented. Belief-based dispatch selection remains unfinished.
 
 ## What is complete vs. stubbed
 
@@ -18,12 +18,15 @@ Decentralized consensus and belief-based dispatch selection remain unfinished.
 | `sim/harness.py` | complete | `SimConfig` (YAML/JSON/dataclass), `Simulation` step loop, `run_trials`, `run_sweep`, CSV logs, mean/std/95% CI aggregation |
 | `sim/estimator.py`, `sim/messages.py` | complete | shared resting/carried (IMM) filter, or the single static Kalman filter, with innovation gating and belief reset; agreed message formats |
 | `sim/visualize.py` | complete | 2D view (robots, sensor circles, true target, beliefs + covariance ellipses, comm edges), animation / frame export, result plots |
-| **`sim/strategies.py`** | **partly done** | All three strategies run the shared estimator (`sim/estimator.py`); `independent` and `centralized` are implemented. **TODO**: decentralized consensus update (messages are already broadcast). See `SHARED_COMPONENTS.md` |
+| `sim/strategies.py`, `sim/consensus.py` | complete | All three strategies run the shared estimator (`sim/estimator.py`); `independent`, `centralized` and `decentralized` (hybrid consensus, see below) are implemented. See `SHARED_COMPONENTS.md` |
 | `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `SHARED_COMPONENTS.md` |
 | **`sim/dispatch.py::select_robot_for_dispatch`** | **STUB** | Placeholder: nearest alive robot by *true* distance (cheats on purpose so the pipeline runs) |
 
 Everything marked `TODO (research team)` in the source is yours to replace.
-Nothing outside those three places needs to change to drop in real algorithms.
+
+Gate default: a relocation reset needs 3 outlier sightings in a row
+(`strategy_kwargs: {confirm: 3}`); one far sighting is withheld, not fused.
+
 
 ## Install / run
 
@@ -41,6 +44,26 @@ Sweeps (each value becomes its own results folder plus a combined `sweep_<param>
 python run_experiments.py --config sim/configs/scalability.yaml --sweep n_robots 2,4,6,8 --trials 20
 python run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_prob 0,0.2,0.5 --trials 20
 python run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
+```
+
+Report experiments (headline comparison, communication-range, team-size, packet-loss,
+line-of-sight and multi-target sweeps, error around a server crash) and the plots:
+
+```bash
+python3 run_paper_experiments.py --list
+python3 run_paper_experiments.py                  # all, about 35 min on 10 cores
+python3 make_figures.py                           # results/paper/figures/*.png and tables.md
+```
+
+Consensus ablation (every strategy and consensus variant on several scenarios,
+paired by seed, run in parallel; writes `results/consensus_ablation/runs.csv`
+and `paired.csv`, the paired differences from the full method with 95% CIs):
+
+```bash
+python3 run_consensus_ablation.py --seeds 20
+python3 run_consensus_ablation.py --seeds 5 --scenarios default,teleport --variants full,no_trust
+python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness
+python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 ```
 
 ## Per-step loop (`Simulation.step`)
@@ -121,13 +144,74 @@ a shared position-and-velocity state, plus the probability of each mode.
 The sensor never misses a target that is in range, so when a robot's believed
 position is well inside its view (80% of sensor range, and visible if
 line-of-sight sensing is on) and the target is not there, the shared estimator
-clears the belief: the target teleports to a random spot, so the old position
+clears the belief: a moved target lands at a random spot, so the old position
 says nothing about the new one. The robot keeps a record of the check (when, and
 the area it saw empty) so a neighbour's older belief pointing into that area is
 recognised as stale. Decentralised robots share the check as an `absence`
 message while they have no belief. A cleared robot is scored as guessing the
 building centre (see Metrics). Switch off with `strategy_kwargs: {absence: false}`.
 Trials report `n_absence_detections` next to `n_relocation_resets`.
+
+## Decentralised hybrid consensus (`sim/strategies.py`, `sim/consensus.py`)
+
+Each step, each robot:
+
+1. uses each new neighbour empty check (newer than its own latest sighting) as
+   negative information: the estimate is conditioned on the target being
+   outside the disk seen empty and moment-matched, so it is pushed out of the
+   disk and widened. It is cleared if the target has more likely been moved
+   elsewhere: with the same move model as the trust weight (still in place
+   with probability q = exp(-age/T_rest), else anywhere in the area), the
+   probability that the estimate still describes the target is
+   q*s / (q*s + (1-q)(1 - disk/area)), s = mass outside the disk; below
+   `absence_floor` (0.5) the estimate is cleared;
+2. runs the shared filter on its own sighting;
+3. predicts its neighbours' estimates (sent last step) to now, dropping any that
+   point into an area it found empty;
+4. **relocation-aware layer:** the reference is whatever rests on the newest
+   sighting; fresh sightings are gated against it; estimates get a trust weight
+   (probability they still describe the target, from their disagreement with the
+   reference and the time between the sightings); estimates trusted less than
+   `trust_floor` are dropped, and if that drops the robot's own it has reset to
+   its neighbours' information (`neighbour_reset` event);
+5. **fusion:** trust-weighted Metropolis average of the estimates in information
+   form, plus every kept fresh sighting added once;
+6. broadcasts its fused estimate **without** its own fresh sighting, plus that
+   sighting separately (each receiver adds it once; information moves one hop per
+   step), or its empty check if it has no estimate.
+
+No sighting is ever counted more than once, the team size is not needed, an
+isolated robot behaves exactly like the independent strategy, and on a fully
+connected network every robot fuses the same information.
+
+Options (`strategy_kwargs`), for the ablations:
+
+| Option | Values | |
+|---|---|---|
+| `engine` | `icf_ms` (default), `icf`, `ci` | `icf`: literal single-round ICF (scales sightings by the team size, overcounts on sparse networks); `ci`: covariance intersection of posteriors |
+| `weighting` | `soft` (default), `hard`, `none` | `hard`: chi-square gate; `none`: plain consensus, no relocation layer |
+| `share_absence` | `true` (default) | `false`: ignore neighbours' empty checks |
+| `absence_update` | `truncate` (default), `clear` | `clear`: the old rule, forget the estimate if its mean is in the empty disk |
+| `absence_keep` | `mixture` (default), `mass` | `mass`: clear only if less than `absence_floor` of the estimate's mass survives, ignoring its age |
+| `absence_floor` | 0.5 (`mixture`), 0.05 (`mass`) | clearing threshold |
+| `trust_floor` | `0.01` | estimates trusted less than this are dropped |
+| `broadcast_period` | `0` | seconds between estimate broadcasts (0 = every step); fresh sightings are always sent at once |
+
+The centralised strategy accepts the same empty-check rule
+(`strategy_kwargs: {absence_update: truncate}`; default `clear`, the original
+rule). Without it the centralised baseline is handicapped: its clients forget
+the estimate on any empty check, which costs about 0.4 m on a carried target.
+The report experiments use `truncate` for the main centralised comparator and
+`clear` as a separate row.
+
+`kcf` is a Kalman Consensus Filter baseline (Olfati-Saber 2007): neighbourhood
+measurement fusion plus a consensus term on the estimates, with no relocation
+handling, no empty-check sharing, and no protection against counting a
+sighting twice.
+
+Trials report `n_neighbour_resets`, `n_neighbour_absences` (cleared) and
+`n_neighbour_truncations` (narrowed, not cleared) next to
+`n_relocation_resets` and `n_absence_detections`.
 
 ## Metrics (accuracy and search efficiency, `sim/metrics.py`)
 
@@ -146,6 +230,14 @@ failed robot is excluded from the moment it fails. Per time step:
 | `robot_failure_err_before` / `_after` / `_increase` | survivors' mean error in the 10 s before vs 30 s after each robot failure | failure impact |
 | `robot_failure_recovery_time` / `_recovered` | time until survivors' error is back at the pre-failure level (share that recovered) | failure impact |
 | `coordinator_failure_*` | the same around a server failure, over all alive robots | failure impact |
+| `nees_mean` / `nees_median` / `nees_frac_in_95` | normalised estimation error d'P⁻¹d over alive robots with an estimate: consistent filter has mean 2, median 1.39, 95% of steps below 5.99 | calibration |
+| `reloc_err_mean` | team mean error from the start of each move until `relocation_window` (30 s) after the target is put down | relocation handling |
+| `reloc_time_any` / `reloc_time_all` | time from put-down until any / every alive robot is within 1 m; a move not relocalised before the next one counts as the whole interval | relocation handling |
+| `reloc_found_all` / `n_moves_scored` | share of moves every robot relocalised before the next move / number of completed moves | relocation handling |
+
+The whole-run RMSE averages relocation handling away because moves are rare;
+the `reloc_*` metrics score only the time around each move. The moves depend
+only on the seed, so they pair across strategies.
 
 The step logs keep the raw `error` (NaN without a belief) and add `error_eval`
 (the value the metrics use) and `has_belief`.
@@ -174,7 +266,7 @@ Key ones: `n_robots`, `n_targets`, `strategy`, `strategy_kwargs`, `max_speed`, `
 ## Implementing the research logic
 
 * **Strategies** (`sim/strategies.py`): override `update_belief`, `detect_relocation`,
-  `get_messages_to_send`. `neighbor_messages` is the list of payload dicts delivered
+  `get_messages_to_send` (and optionally `extra_events` to log extra per-robot events). `neighbor_messages` is the list of payload dicts delivered
   to `robot.inbox` since the previous step. Return a `Belief(mean, cov, timestamp, source)`.
 * **Comms** (`sim/comms.py`): `build_graph` should add an edge when
   `distance <= comm_range` between alive robots; `send_message` should check the edge,

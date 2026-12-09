@@ -15,7 +15,7 @@ from .dispatch import Dispatcher, DispatchResult
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
-from .metrics import accuracy_metrics, failure_impact_summary
+from .metrics import accuracy_metrics, consistency_metrics, failure_impact_summary, relocation_summary
 from .robot import Belief, Robot
 from .strategies import CoordinationStrategy, make_strategy
 from .target import Target
@@ -77,6 +77,7 @@ class SimConfig:
     coordinator_downtime: Optional[float] = None      # None = permanent
     failure_window_before: float = 10.0      # s, failure-impact metric windows
     failure_window_after: float = 30.0
+    relocation_window: float = 30.0          # s after a move ends, relocation metrics
     # queries / dispatch
     query_times: List[float] = field(default_factory=list)   # explicit query times
     query_interval: Optional[float] = None                  # or periodic queries
@@ -272,6 +273,8 @@ class Simulation:
                     self.events.append({"t": t, "event": "relocation_detected", "robot_id": r.id, "target_id": tg.id})
                 if self.strategy.detect_absence(r, tg.id):
                     self.events.append({"t": t, "event": "absence_detected", "robot_id": r.id, "target_id": tg.id})
+                for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
+                    self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
 
         # 5. messaging (stub)
         for r in self.robots:
@@ -375,6 +378,14 @@ class Simulation:
             for r in self.robots:
                 b = r.beliefs.get(tg.id, Belief())
                 err = float(np.linalg.norm(b.mean - tg.position)) if b.valid else np.nan
+                # normalised estimation error d' P^-1 d (chi-square, 2 dof, if consistent)
+                nees = np.nan
+                if b.valid and b.cov is not None and not r.failed:
+                    d = np.asarray(b.mean, float) - tg.position
+                    try:
+                        nees = float(d @ np.linalg.solve(np.asarray(b.cov, float), d))
+                    except np.linalg.LinAlgError:
+                        pass
                 # metric error: failed robots excluded, no belief = guess the building centre
                 if r.failed:
                     err_eval = np.nan
@@ -393,6 +404,7 @@ class Simulation:
                     "p_moving": b.p_moving if b.valid else np.nan,
                     "error": err,
                     "error_eval": err_eval,
+                    "nees": nees,
                     "has_belief": b.valid,
                     "observed": r.last_observations.get(tg.id) is not None,
                     "robot_failed": r.failed, "robot_mode": r.mode,
@@ -426,7 +438,10 @@ class Simulation:
         if df.empty:
             return out
         out.update(accuracy_metrics(df, self.cfg.localised_threshold))
+        out.update(consistency_metrics(df))
         out.update(failure_impact_summary(df, ev, self.cfg.failure_window_before, self.cfg.failure_window_after))
+        out.update(relocation_summary(df, ev, self.cfg.localised_threshold, self.cfg.relocation_window,
+                                       carried=self.cfg.target_motion == "carried"))
         out["messages_sent"] = self.comm.messages_sent()
         out["messages_delivered"] = self.comm.messages_delivered()
         out["bytes_sent"] = self.comm.bytes_sent()
@@ -449,6 +464,9 @@ class Simulation:
         out["n_relocations"] = int(sum(len(tg.history) for tg in self.targets))
         out["n_relocation_resets"] = n_ev("relocation_detected")
         out["n_absence_detections"] = n_ev("absence_detected")
+        out["n_neighbour_resets"] = n_ev("neighbour_reset")          # reset adopted from a neighbour
+        out["n_neighbour_absences"] = n_ev("neighbour_absence")      # cleared by a neighbour's empty check
+        out["n_neighbour_truncations"] = n_ev("neighbour_absence_truncate")  # narrowed by one, not cleared
         disp = [r for r in self.dispatcher.results if r.success is not None]
         # Keep the legacy completed-only rate; expose censoring explicitly.
         out["n_queries_issued"] = len(self.dispatcher.results)

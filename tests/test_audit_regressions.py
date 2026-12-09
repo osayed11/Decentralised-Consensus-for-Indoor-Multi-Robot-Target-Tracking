@@ -127,7 +127,7 @@ def test_confirmation_counts_same_step_measurements_not_robots_or_timesteps():
 
 def test_conflicting_measurements_can_reset_twice_in_one_batch():
     from sim.messages import observation_message
-    strategy = CentralizedStrategy()
+    strategy = CentralizedStrategy(confirm=1)  # one outlier resets (default is 3)
     robots = [Robot(i, np.zeros(2)) for i in range(2)]
     strategy.reset(robots, np.random.default_rng(0))
     comm = CommunicationLayer()

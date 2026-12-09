@@ -21,8 +21,10 @@ import numpy as np
 
 from .comms import COORDINATOR, CommunicationLayer
 from .estimator import Estimator, EstimatorConfig, chi2_threshold
-from .messages import (ABSENCE, OBSERVATION, absence_message, belief_message,
-                       observation_message, for_target, message_to_belief,
+from .consensus import (ABSENCE_UPDATES, ENGINES, WEIGHTINGS, truncate_outside_disk, covariance_intersection, fuse_priors_and_sightings,
+                        kalman_combine, mahalanobis2, metropolis_weights, trust_weight)
+from .messages import (ABSENCE, OBSERVATION, absence_message, belief_contradicted, belief_message,
+                       consensus_message, observation_message, for_target, message_to_belief,
                        contradicted_by_absence)
 from .robot import Belief, Robot
 
@@ -48,6 +50,11 @@ class CoordinationStrategy:
         """True if this step's update found the believed position empty
         (no-sighting rule).  Default: never."""
         return False
+
+    def extra_events(self, robot: Robot, target_id: int) -> List[str]:
+        """Names of extra events this step's update produced for this robot and
+        target (logged by the simulation), e.g. ``neighbour_reset``.  Default: none."""
+        return []
 
     def update_belief(self, robot: Robot, target_id: int, observation: Optional[np.ndarray],
                       neighbor_messages: List[dict], t: float) -> Belief:
@@ -85,7 +92,7 @@ class _SharedEstimatorBase(CoordinationStrategy):
     """Per-robot Kalman filter with innovation gating and belief reset.
 
     ``strategy_kwargs`` in the config are passed here, e.g.
-    ``{gate_prob: 0.99, process_noise: 0.01, confirm: 1}`` (``gate`` sets the
+    ``{gate_prob: 0.99, process_noise: 0.01, confirm: 3}`` (``gate`` sets the
     chi-square threshold directly and overrides ``gate_prob``), plus the
     no-sighting rule: ``absence`` (on/off), ``absence_view_fraction``; and the
     target model: ``model`` ("imm" resting/carried, default, or "static") with
@@ -93,8 +100,19 @@ class _SharedEstimatorBase(CoordinationStrategy):
     ``max_pos_std`` (see ``EstimatorConfig``)."""
 
     def __init__(self, gate: Optional[float] = None, gate_prob: float = 0.99,
-                 process_noise: float = 0.01, confirm: int = 1, absence: bool = True,
-                 absence_view_fraction: float = 0.8, **model_kwargs):
+                 process_noise: float = 0.01, confirm: int = 3, absence: bool = True,
+                 absence_view_fraction: float = 0.8, absence_update: str = "clear",
+                 absence_keep: str = "mixture", absence_floor: Optional[float] = None, **model_kwargs):
+        if absence_update not in ABSENCE_UPDATES:
+            raise ValueError(f"unknown absence_update {absence_update!r}; expected one of {ABSENCE_UPDATES}")
+        if absence_keep not in ("mixture", "mass"):
+            raise ValueError(f"unknown absence_keep {absence_keep!r}; expected 'mixture' or 'mass'")
+        if absence_floor is None:
+            absence_floor = 0.5 if absence_keep == "mixture" else 0.05
+        if not 0.0 <= absence_floor <= 1.0:
+            raise ValueError("absence_floor must be in [0, 1]")
+        self.absence_update, self.absence_keep, self.absence_floor = absence_update, absence_keep, absence_floor
+        self._area = 1.0
         self.config = EstimatorConfig(process_noise=process_noise,
                                       gate=gate if gate is not None else chi2_threshold(gate_prob),
                                       confirm=confirm, absence=absence,
@@ -103,6 +121,38 @@ class _SharedEstimatorBase(CoordinationStrategy):
     def reset(self, robots, rng):
         super().reset(robots, rng)
         self.estimator = Estimator(self.config)
+
+    def bind(self, env, use_line_of_sight=False):
+        super().bind(env, use_line_of_sight)
+        if env is not None:
+            self._area = max(float(env.reachable.sum()) * env.resolution ** 2, 1e-6)
+
+    def _negative_information(self, belief: Belief, pos, t_obs: float, radius: float) -> Optional[Belief]:
+        """Use an empty check (disk ``pos``, ``radius``, made at ``t_obs``) as
+        negative information about ``belief``: condition the estimate on the
+        target lying outside the disk (moment-matched).  Returns the narrowed
+        belief, the same belief if the disk does not touch it, or None if the
+        target has more likely been moved elsewhere (the caller clears it).
+        Only for a belief with a covariance that is older than the check."""
+        if belief.cov is None or t_obs <= belief.last_seen:
+            return belief
+        survival, g = truncate_outside_disk(belief.mean, belief.cov, pos, radius)
+        if survival >= 1.0:
+            return belief
+        keep = survival
+        if self.absence_keep == "mixture":
+            # same move model as the trust weight: with prob. q the target is still
+            # described by this estimate, else it was moved anywhere in the area A
+            q = float(np.exp(-max(0.0, t_obs - belief.last_seen) / self.config.mean_rest))
+            moved = (1.0 - q) * max(0.0, 1.0 - np.pi * radius ** 2 / self._area)
+            keep = q * survival / (q * survival + moved) if q * survival + moved > 0 else 0.0
+        if g is None or keep < self.absence_floor:
+            return None
+        newer = t_obs > belief.last_absence
+        return replace(belief, mean=g[0], cov=g[1] + self.config.min_cov * np.eye(2), source="neighbour_absence",
+                       last_absence=t_obs if newer else belief.last_absence,
+                       absence_pos=np.array(pos, float) if newer else belief.absence_pos,
+                       absence_radius=float(radius) if newer else belief.absence_radius)
 
     def belief_in_view(self, robot: Robot, belief: Belief) -> bool:
         """Was the believed position comfortably in view this step?  Within
@@ -165,11 +215,23 @@ class CentralizedStrategy(_SharedEstimatorBase):
         return not (getattr(self, 'use_line_of_sight', False) and env is not None
                     and not env.line_of_sight(checked_pos, pos))
 
+    def _los_blocked(self, checked_pos, pos) -> bool:
+        env = getattr(self, 'env', None)
+        return bool(getattr(self, 'use_line_of_sight', False) and env is not None
+                    and not env.line_of_sight(checked_pos, pos))
+
     def _belief_contradicted(self, pos, last_seen, belief):
         return (belief.absence_pos is not None and self._empty_area_contradicts(
             pos, last_seen, belief.absence_pos, belief.last_absence, belief.absence_radius))
 
     def _receive_absence(self, belief, msg):
+        if self.absence_update == "truncate" and belief.valid:
+            if msg['t_obs'] <= belief.last_absence or self._los_blocked(msg['pos'], belief.mean):
+                return belief                     # a check already used, or a wall rather than an empty room
+            narrowed = self._negative_information(belief, msg['pos'], msg['t_obs'], msg['radius'])
+            if narrowed is not None:
+                return narrowed
+            return Estimator.apply_absence(belief, msg['t_obs'], msg['pos'], msg['radius'])
         if belief.valid and self._empty_area_contradicts(
                 belief.mean, belief.last_seen, msg['pos'], msg['t_obs'], msg['radius']):
             return Estimator.apply_absence(belief, msg['t_obs'], msg['pos'], msg['radius'])
@@ -267,28 +329,387 @@ class CentralizedStrategy(_SharedEstimatorBase):
 
 
 class DecentralizedConsensusStrategy(_SharedEstimatorBase):
-    """Neighbours exchange estimates and run a consensus update.
+    """Hybrid consensus: neighbours exchange estimates and fuse them with an
+    information-weighted consensus step, after a relocation-aware layer decides
+    how much to trust each one.  See ``sim/consensus.py`` and
+    ``docs/hybrid-consensus-method.md``.
 
-    Messaging is in place: every robot broadcasts its belief about every target to
-    its graph neighbours each step (``messages.belief_message``).
-    TODO (research team): the consensus update in ``update_belief`` -- use
-    ``messages.for_target(neighbor_messages, target_id)``, ``messages.is_newer``
-    and the estimator's gating to decide between fusing and resetting, and
-    ``messages.belief_contradicted`` so a neighbour's stale belief about a spot I
-    found empty is ignored, and ``messages.for_target(..., messages.ABSENCE)`` so a
-    neighbour's "not there" clears my matching stale belief."""
+    Each step, for each robot and target:
+
+    1. **Neighbours' empty checks.**  If a neighbour found empty the area my
+       estimate points at, after my last sighting, my estimate is cleared.
+    2. **Local filter.**  The shared estimator predicts and processes my own
+       sighting, giving my prior (before the sighting), whether the sighting
+       was accepted, and the velocity / moving probability.
+    3. **Neighbours' estimates** (sent last step) are predicted to now; any that
+       points into an area I found empty after its sighting is dropped.
+    4. **Relocation-aware layer.**  The reference is the estimate or sighting
+       resting on the newest sighting.  Fresh sightings are gated against it
+       (chi-square, as for my own sightings); priors get a trust weight in
+       [0, 1] (``weighting``).  Priors below ``trust_floor`` are dropped; if
+       that drops mine, I have in effect reset to my neighbours' newer
+       information (logged as ``neighbour_reset``).
+    5. **Fusion** (``engine``): by default, trust-weighted Metropolis average
+       of the priors in information form, plus every kept sighting added once.
+    6. **Broadcast** my fused estimate WITHOUT my own fresh sighting, and that
+       sighting separately (so each receiver adds it once and information
+       moves one hop per step), or my empty check if my estimate is cleared.
+
+    With no usable neighbour information the result is exactly the local
+    filter, so an isolated robot behaves like the independent strategy.
+
+    Options (``strategy_kwargs``), besides the shared estimator's:
+      engine        "icf_ms" (default) | "icf" (literal single-round ICF) | "ci"
+      weighting     "soft" (default) | "hard" | "none"
+      share_absence True: act on neighbours' empty checks
+      absence_update "truncate" (default): remove the empty disk from the
+                    estimate (negative information) | "clear": forget the
+                    estimate if its mean is in the disk
+      absence_keep  with truncate, when to clear instead: "mixture" (default)
+                    if P(estimate still describes the target | empty check)
+                    < absence_floor (0.5), using the trust weight's move
+                    model | "mass" if less than absence_floor (0.05) of
+                    its mass survives
+      trust_floor   0.01: priors trusted less than this are dropped
+      broadcast_period 0: seconds between estimate broadcasts (0 = every step);
+                    fresh sightings are always sent at once
+    """
     name = "decentralized"
 
+    def __init__(self, engine: str = "icf_ms", weighting: str = "soft", share_absence: bool = True,
+                 absence_update: str = "truncate", trust_floor: float = 0.01,
+                 broadcast_period: float = 0.0, **kwargs):
+        if engine not in ENGINES:
+            raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
+        if weighting not in WEIGHTINGS:
+            raise ValueError(f"unknown weighting {weighting!r}; expected one of {WEIGHTINGS}")
+        if not 0.0 <= trust_floor < 1.0:
+            raise ValueError("trust_floor must be in [0, 1)")
+        if broadcast_period < 0:
+            raise ValueError("broadcast_period must be >= 0")
+        super().__init__(absence_update=absence_update, **kwargs)
+        self.broadcast_period = float(broadcast_period)
+        self._last_prior_sent: Dict[Tuple[int, int], float] = {}
+        self.engine, self.weighting = engine, weighting
+        self.share_absence, self.trust_floor = share_absence, trust_floor
+
+    def reset(self, robots, rng):
+        super().reset(robots, rng)
+        self._robots = robots
+        self._out: Dict[Tuple[int, int], dict] = {}     # what each robot broadcasts this step
+        self._degree: Dict[int, int] = {}               # robots heard from this step
+        self._applied: Dict[Tuple[int, int], set] = {}  # neighbour checks already used (sender, t_obs)
+        self._last_prior_sent = {}
+        self._events: Dict[Tuple[int, int], List[str]] = {}
+
+    def extra_events(self, robot, target_id):
+        return self._events.get((robot.id, target_id), [])
+
+    # -- step 1: neighbours' empty checks -------------------------------------
+    @staticmethod
+    def _clear_by_absence(belief: Belief, msg: dict) -> Belief:
+        newer = msg["t_obs"] > belief.last_absence
+        return replace(belief, mean=None, cov=None, velocity=None, p_moving=float("nan"), imm=None,
+                       source="neighbour_absence",
+                       last_absence=msg["t_obs"] if newer else belief.last_absence,
+                       absence_pos=np.array(msg["pos"], float) if newer else belief.absence_pos,
+                       absence_radius=float(msg["radius"]) if newer else belief.absence_radius)
+
+    def _truncate_by_absence(self, key, belief: Belief, msg: dict, events: List[str]) -> Belief:
+        """A neighbour's empty check as negative information.  Each check is
+        used once; clears the estimate if the target has likely been moved."""
+        applied = self._applied.setdefault(key, set())
+        tag = (msg["sender"], float(msg["t_obs"]))
+        if tag in applied or msg["t_obs"] <= belief.last_seen or belief.cov is None:
+            return belief
+        applied.add(tag)
+        if len(applied) > 64:          # forget checks that can no longer apply
+            applied.intersection_update({a for a in applied if a[1] > belief.last_seen})
+        out = self._negative_information(belief, msg["pos"], msg["t_obs"], msg["radius"])
+        if out is None:
+            events.append("neighbour_absence")
+            return self._clear_by_absence(belief, msg)
+        if out is not belief:
+            events.append("neighbour_absence_truncate")
+        return out
+
+    def update_belief(self, robot, target_id, observation, neighbor_messages, t):
+        key = (robot.id, target_id)
+        events: List[str] = []
+        self._events[key] = events
+        cfg = self.config
+        self._degree[robot.id] = len({m["sender"] for m in neighbor_messages if "sender" in m})
+        prev = robot.beliefs.get(target_id, Belief())
+
+        # 1. neighbours' empty checks
+        if self.share_absence:
+            for a in for_target(neighbor_messages, target_id, ABSENCE):
+                if not prev.valid:
+                    break
+                if self.absence_update == "clear":
+                    if contradicted_by_absence(prev.mean, prev.last_seen, a["pos"], a["t_obs"], a["radius"]):
+                        prev = self._clear_by_absence(prev, a)
+                        events.append("neighbour_absence")
+                    continue
+                prev = self._truncate_by_absence(key, prev, a, events)
+
+        # 2. local filter (predict, then update at the same time stamp)
+        sighted = observation is not None
+        in_view = not sighted and self.belief_in_view(robot, prev)
+        prior = self.estimator.predict(prev, t, sighted=sighted)
+        n_dec = len(self.estimator.decisions)
+        local = self.estimator.update(robot.id, target_id, prior, observation, robot.sensor_noise_std, t,
+                                      in_view=in_view, view_pos=robot.position,
+                                      view_radius=cfg.absence_view_fraction * robot.sensor_range)
+        own_reset = self.estimator.relocation_detected(*key)
+        own_absence = self.estimator.absence_detected(*key)
+        own_prior = prior if (prior.valid and prior.cov is not None and not own_reset and not own_absence) else None
+        own_sight = None
+        if sighted and local.valid:
+            decided = len(self.estimator.decisions) > n_dec
+            accepted = (not decided) or own_reset or not self.estimator.decisions[-1].outlier
+            if accepted:
+                R = max(robot.sensor_noise_std ** 2, cfg.min_cov) * np.eye(2)
+                own_sight = (np.asarray(observation, float), R, t)
+        self._out[key] = {"prior": own_prior, "sighting": own_sight}
+
+        # 3. neighbours' estimates, predicted to now
+        nb_priors, nb_sights = [], []    # (sender, Belief) / (sender, z, R, t_obs)
+        for m in for_target(neighbor_messages, target_id):
+            if not m.get("consensus"):
+                continue
+            j = m["sender"]
+            if m.get("mean") is not None:
+                b = Belief(mean=np.array(m["mean"], float), cov=np.array(m["cov"], float),
+                           timestamp=m["t_sent"], last_seen=m["last_seen"], source="msg",
+                           velocity=None if m.get("velocity") is None else np.array(m["velocity"], float),
+                           p_moving=m.get("p_moving", float("nan")))
+                b = self.estimator.predict(b, t)
+                if not belief_contradicted(b.mean, b.last_seen, local):
+                    nb_priors.append((j, b, m.get("degree", 0)))
+            if m.get("z") is not None:
+                lag = max(0.0, t - m["t_obs"])     # the target may have moved since
+                R = np.array(m["R"], float) + (cfg.init_speed_std * lag) ** 2 * np.eye(2)
+                nb_sights.append((j, np.array(m["z"], float), R, m["t_obs"], m.get("degree", 0)))
+        if not nb_priors and not nb_sights:
+            return local
+
+        # 4. relocation-aware layer: reference, gated sightings, trust weights
+        items = []   # (seen, is_sighting, is_own, mean, cov)
+        if own_prior is not None:
+            items.append((own_prior.last_seen, False, True, own_prior.mean, own_prior.cov))
+        if own_sight is not None:
+            items.append((own_sight[2], True, True, own_sight[0], own_sight[1]))
+        items += [(b.last_seen, False, False, b.mean, b.cov) for _, b, _ in nb_priors]
+        items += [(ts, True, False, z, R) for _, z, R, ts, _ in nb_sights]
+        ref = max(items, key=lambda it: (it[0], it[1], it[2]))
+        ref_g, ref_seen = (ref[3], ref[4]), ref[0]
+
+        def trust(mean, cov, seen):
+            return trust_weight((mean, cov), seen, ref_g, ref_seen, mode=self.weighting,
+                                mean_rest=cfg.mean_rest, area=self._area, gate=cfg.gate)
+
+        def sighting_ok(z, R):
+            return mahalanobis2(z - ref_g[0], R + ref_g[1]) <= cfg.gate
+
+        w_self, w_nb = metropolis_weights(self._degree[robot.id],
+                                          {j: d for j, _, d in nb_priors} | {j: d for j, *_, d in nb_sights})
+        priors, sights, posts = [], [], []           # (weight, mean, cov)
+        pi_own = None
+        if own_prior is not None:
+            pi_own = trust(own_prior.mean, own_prior.cov, own_prior.last_seen)
+            if pi_own >= self.trust_floor:
+                priors.append((w_self * pi_own, own_prior.mean, own_prior.cov, "own"))
+        if own_sight is not None and sighting_ok(own_sight[0], own_sight[1]):
+            sights.append((w_self, own_sight[0], own_sight[1], "own"))
+        for j, b, _ in nb_priors:
+            pi = trust(b.mean, b.cov, b.last_seen)
+            if pi >= self.trust_floor:
+                priors.append((w_nb[j] * pi, b.mean, b.cov, j))
+        for j, z, R, _, _ in nb_sights:
+            if sighting_ok(z, R):
+                sights.append((w_nb[j], z, R, j))
+        if not any(p[3] != "own" for p in priors) and not any(s[3] != "own" for s in sights):
+            return local                              # nothing usable from neighbours
+        neighbour_reset = own_prior is not None and (pi_own is None or pi_own < self.trust_floor)
+
+        # 5. fusion
+        fused = self._fuse(priors, sights)
+        if fused is None:
+            return local
+        # What I forward next: the fused estimate WITHOUT my own fresh sighting
+        # (that one travels separately), so information moves one hop per step
+        # and no receiver gets a sighting twice.
+        if own_sight is not None and any(s[3] == "own" for s in sights):
+            fwd = self._fuse(priors, [s for s in sights if s[3] != "own"])
+        else:
+            fwd = fused
+        if fwd is not None:
+            self._out[key]["prior"] = Belief(mean=fwd[0], cov=fwd[1] + cfg.min_cov * np.eye(2), timestamp=t,
+                                             last_seen=max(self._seen_of(priors, items, nb_priors, own_prior)
+                                                           + self._sight_times(sights, nb_sights, own_sight, exclude_own=True)),
+                                             source="consensus", velocity=local.velocity, p_moving=local.p_moving)
+
+        # 6. write back: fused position; velocity / mode from my filter, or from
+        #    the reference if I reset to my neighbours' information
+        seen = max(self._seen_of(priors, items, nb_priors, own_prior) + self._sight_times(sights, nb_sights, own_sight))
+        base = local
+        if neighbour_reset or not local.valid:
+            ref_prior = next((b for _, b, _ in nb_priors if b.last_seen == ref_seen), None)
+            base = replace(local, imm=None,
+                           velocity=None if ref_prior is None else ref_prior.velocity,
+                           p_moving=float("nan") if ref_prior is None else ref_prior.p_moving)
+        if neighbour_reset:
+            events.append("neighbour_reset")
+        mean, cov = fused
+        cov = 0.5 * (cov + cov.T) + cfg.min_cov * np.eye(2)
+        return replace(base, mean=mean, cov=cov, timestamp=t, last_seen=max(seen, local.last_seen if local.valid else -np.inf),
+                       source="consensus")
+
+    def _fuse(self, priors, sights):
+        """Fuse (weight, mean, cov, source) priors and (weight, z, R, source)
+        sightings with the configured engine.  Returns (mean, cov) or None."""
+        if self.engine == "icf_ms":
+            return fuse_priors_and_sightings([p[:3] for p in priors], [(1.0, z, R) for _, z, R, _ in sights])
+        if self.engine == "icf":
+            alive = max(1, sum(not r.failed for r in self._robots))
+            return fuse_priors_and_sightings([p[:3] for p in priors], [(w, z, R) for w, z, R, _ in sights],
+                                             sighting_scale=alive)
+        # "ci": covariance intersection of posteriors (each robot's prior plus its own sighting)
+        by_src: Dict[Any, dict] = {}
+        for w, m, P, src in priors:
+            by_src.setdefault(src, {})["prior"] = (w, m, P)
+        for w, z, R, src in sights:
+            by_src.setdefault(src, {})["sight"] = (w, z, R)
+        ests = []
+        for d in by_src.values():
+            post = kalman_combine(d["prior"][1:] if "prior" in d else None, d["sight"][1:] if "sight" in d else None)
+            w = d["prior"][0] if "prior" in d else d["sight"][0]
+            if post is not None:
+                ests.append((w, post[0], post[1]))
+        return covariance_intersection(ests)
+
+    @staticmethod
+    def _seen_of(priors, items, nb_priors, own_prior):
+        """Sighting times behind the kept priors."""
+        out = [-np.inf]
+        kept = {p[3] for p in priors}
+        if "own" in kept and own_prior is not None:
+            out.append(own_prior.last_seen)
+        out += [b.last_seen for j, b, _ in nb_priors if j in kept]
+        return out
+
+    @staticmethod
+    def _sight_times(sights, nb_sights, own_sight, exclude_own=False):
+        kept = {s[3] for s in sights}
+        out = [ts for j, _, _, ts, _ in nb_sights if j in kept]
+        if not exclude_own and "own" in kept and own_sight is not None:
+            out.append(own_sight[2])
+        return out
+
     def get_messages_to_send(self, robot, comm, robots, t):
-        """Broadcast my belief about each target; if the no-sighting rule cleared
-        it, broadcast the empty check instead (a robot that knows "not there"
-        has nothing else to share)."""
+        """Broadcast my prior and accepted sighting for each target, or, if my
+        estimate is cleared and I have neither, my empty check."""
         out = []
         for target_id, belief in robot.beliefs.items():
-            if belief.valid and belief.cov is not None:
-                out.append((None, belief_message(robot.id, target_id, belief, t)))
-            elif belief.absence_pos is not None:
+            o = self._out.get((robot.id, target_id))
+            if o is None and belief.valid and belief.cov is not None:
+                o = {"prior": belief, "sighting": None}    # not updated yet this run: share what I hold
+            o = o or {}
+            # event-triggered sightings always go out; the (larger) estimate and
+            # empty checks only every ``broadcast_period`` seconds (0 = every step)
+            key = (robot.id, target_id)
+            due = t - self._last_prior_sent.get(key, -np.inf) >= self.broadcast_period - 1e-9
+            prior = o.get("prior") if due else None
+            sight = o.get("sighting")
+            if prior is not None or sight is not None:
+                if prior is not None:
+                    self._last_prior_sent[key] = t
+                out.append((None, consensus_message(robot.id, target_id, prior, sight,
+                                                    self._degree.get(robot.id, 0), t)))
+            elif not belief.valid and belief.absence_pos is not None and due:
+                self._last_prior_sent[key] = t
                 out.append((None, absence_message(robot.id, target_id, belief, t)))
+        return out
+
+
+class KCFStrategy(_SharedEstimatorBase):
+    """Kalman Consensus Filter baseline (Olfati-Saber 2007), for comparison.
+
+    Each robot runs the shared local filter, then, with the neighbours' messages:
+    1. adds the neighbours' fresh sightings as information (measurement fusion
+       over the neighbourhood, as in the KCF);
+    2. adds the consensus term  eps * P/(1+|P|_F) * sum_j (x_j - x_i)  on the
+       estimates, with eps = 1/(1+degree).
+    Neighbours' estimates are used as they are, with no relocation handling, no
+    empty-check sharing and no protection against counting a sighting twice
+    (the broadcast posterior already contains the sender's own sighting).  A robot
+    with no estimate adopts the information-weighted average of its neighbours'.
+    """
+    name = "kcf"
+
+    def reset(self, robots, rng):
+        super().reset(robots, rng)
+        self._out: Dict[Tuple[int, int], dict] = {}
+        self._degree: Dict[int, int] = {}
+
+    def update_belief(self, robot, target_id, observation, neighbor_messages, t):
+        key = (robot.id, target_id)
+        prev = robot.beliefs.get(target_id, Belief())
+        in_view = observation is None and self.belief_in_view(robot, prev)
+        local = self.estimator.update(robot.id, target_id, prev, observation, robot.sensor_noise_std, t,
+                                      in_view=in_view, view_pos=robot.position,
+                                      view_radius=self.config.absence_view_fraction * robot.sensor_range)
+        self._degree[robot.id] = len({m["sender"] for m in neighbor_messages if "sender" in m})
+        sight = None
+        if observation is not None and local.valid:
+            sight = (np.asarray(observation, float),
+                     max(robot.sensor_noise_std ** 2, self.config.min_cov) * np.eye(2), t)
+        result = local
+        nb_est, nb_sights = [], []
+        for m in for_target(neighbor_messages, target_id):
+            if not m.get("consensus"):
+                continue
+            if m.get("mean") is not None:
+                b = Belief(mean=np.array(m["mean"], float), cov=np.array(m["cov"], float), timestamp=m["t_sent"],
+                           last_seen=m["last_seen"], source="msg",
+                           velocity=None if m.get("velocity") is None else np.array(m["velocity"], float),
+                           p_moving=m.get("p_moving", float("nan")))
+                nb_est.append(self.estimator.predict(b, t))
+            if m.get("z") is not None:
+                nb_sights.append((np.array(m["z"], float), np.array(m["R"], float)))
+        if nb_est or nb_sights:
+            if local.valid:
+                Y = np.linalg.inv(local.cov)
+                y = Y @ local.mean
+            else:
+                Y, y = np.zeros((2, 2)), np.zeros(2)
+                for b in nb_est:                     # initialise from the neighbours' estimates
+                    Yi = np.linalg.inv(b.cov)
+                    Y, y = Y + Yi, y + Yi @ b.mean
+                nb_est = []
+            for z, R in nb_sights:                   # neighbourhood measurement fusion
+                Ri = np.linalg.inv(R)
+                Y, y = Y + Ri, y + Ri @ z
+            if np.any(Y):
+                P = np.linalg.inv(Y)
+                x = P @ y
+                if nb_est:
+                    eps = 1.0 / (1.0 + len(nb_est))
+                    x = x + eps * P / (1.0 + np.linalg.norm(P)) @ sum(b.mean - x for b in nb_est)
+                P = 0.5 * (P + P.T) + self.config.min_cov * np.eye(2)
+                result = replace(local, mean=x, cov=P, timestamp=t, source="kcf",
+                                 last_seen=max([local.last_seen] + [b.last_seen for b in nb_est]))
+        self._out[key] = {"prior": result if result.valid and result.cov is not None else None, "sighting": sight}
+        return result
+
+    def get_messages_to_send(self, robot, comm, robots, t):
+        out = []
+        for target_id, belief in robot.beliefs.items():
+            o = self._out.get((robot.id, target_id)) or {}
+            if o.get("prior") is not None or o.get("sighting") is not None:
+                out.append((None, consensus_message(robot.id, target_id, o.get("prior"), o.get("sighting"),
+                                                    self._degree.get(robot.id, 0), t)))
         return out
 
 
@@ -296,6 +717,7 @@ STRATEGIES = {
     IndependentStrategy.name: IndependentStrategy,
     CentralizedStrategy.name: CentralizedStrategy,
     DecentralizedConsensusStrategy.name: DecentralizedConsensusStrategy,
+    KCFStrategy.name: KCFStrategy,
 }
 
 
