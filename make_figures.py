@@ -168,7 +168,7 @@ def main() -> None:
     frames = [f for f in frames]
     if frames:
         allr = pd.concat(frames)
-        cal = allr.groupby("strategy")[["nees_mean", "nees_median", "nees_frac_in_95"]].mean().reindex(ORDER).round(2)
+        cal = allr.groupby("strategy")[["nees_mean", "nees_median", "nees_frac_in_95", "mix_cov_pred", "mix_cov_obs", "mix_ece", "mix_logscore"]].mean().reindex(ORDER).round(2)
         md.append("### calibration (consistent filter: median 1.39, mean 2, 95% share within 5.99)\n\n"
                   + cal.reset_index().to_markdown(index=False) + "\n")
 

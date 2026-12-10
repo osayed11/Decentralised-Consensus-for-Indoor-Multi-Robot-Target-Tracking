@@ -196,6 +196,8 @@ Options (`strategy_kwargs`), for the ablations:
 | `absence_floor` | 0.5 (`mixture`), 0.05 (`mass`) | clearing threshold |
 | `trust_floor` | `0.01` | estimates trusted less than this are dropped |
 | `broadcast_period` | `0` | seconds between estimate broadcasts (0 = every step); fresh sightings are always sent at once |
+| `share_velocity` / `advance_sightings` | `true` | adopt the velocity of a neighbour that saw the target more recently; carry a neighbour's one-step-old sighting forward by the velocity |
+| `keep_velocity_correlation` (estimator) | `true` | after an outside position correction keep the velocity's correlation with position, so velocity is still learnt |
 
 The centralised strategy accepts the same empty-check rule
 (`strategy_kwargs: {absence_update: truncate}`; default `clear`, the original
