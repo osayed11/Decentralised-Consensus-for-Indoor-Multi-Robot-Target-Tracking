@@ -76,6 +76,49 @@
 | teamsize8   | decentralized_p5   |        2.49 |        16520.9  |      2.49991e+06 |
 | teamsize8   | independent        |        5.14 |            0    |      0           |
 
+### gating sensitivity (decentralised; rates among scored gate decisions, means over 20 seeds)
+
+|   confirm |   gate_prob |   rmse_mean |   gate_false_reset_rate |   gate_missed_small_rate |   gate_false_outlier_rate |
+|----------:|------------:|------------:|------------------------:|-------------------------:|--------------------------:|
+|         1 |       0.5   |       3.702 |                   0.552 |                    0     |                     0.552 |
+|         1 |       0.8   |       3.665 |                   0.275 |                    0     |                     0.275 |
+|         1 |       0.9   |       3.63  |                   0.135 |                    0     |                     0.135 |
+|         1 |       0.95  |       3.52  |                   0.061 |                    0     |                     0.061 |
+|         1 |       0.99  |       3.508 |                   0.011 |                    0     |                     0.011 |
+|         1 |       0.999 |       3.45  |                   0.002 |                    0     |                     0.002 |
+|         1 |       1     |       3.45  |                   0     |                    0     |                     0     |
+|         3 |       0.5   |       3.885 |                   0.074 |                    0     |                     0.503 |
+|         3 |       0.8   |       3.856 |                   0.017 |                    0     |                     0.225 |
+|         3 |       0.9   |       3.794 |                   0.006 |                    0.009 |                     0.116 |
+|         3 |       0.95  |       3.574 |                   0.001 |                    0.04  |                     0.054 |
+|         3 |       0.99  |       3.47  |                   0     |                    0.5   |                     0.011 |
+|         3 |       0.999 |       3.434 |                   0     |                    0.5   |                     0.001 |
+|         3 |       1     |       3.455 |                   0     |                    0.5   |                     0     |
+
+### adversarial: honest robots' RMSE (m) with one compromised robot (20 seeds)
+
+| condition       |   centralized |   decentralized |   decentralized_defence |   independent |
+|:----------------|--------------:|----------------:|------------------------:|--------------:|
+| clean_4         |          2.68 |            3.33 |                    3.24 |          5.25 |
+| spoof_4         |          2.72 |            7.05 |                    5.98 |          5.24 |
+| clean_6         |          2.32 |            2.56 |                    2.66 |          5.38 |
+| spoof_6         |          2.53 |            7.16 |                    5.47 |          5.31 |
+| spoof_6_range10 |          2.53 |            7.01 |                    5.36 |          5.31 |
+
+### adversarial: harm of the attack, paired with the same robots without it
+
+| condition       | strategy              | attack - clean   |
+|:----------------|:----------------------|:-----------------|
+| spoof_4         | centralized           | +0.04 ± 0.32     |
+| spoof_4         | decentralized         | +3.72 ± 0.80*    |
+| spoof_4         | decentralized_defence | +2.74 ± 0.74*    |
+| spoof_6         | centralized           | +0.21 ± 0.44     |
+| spoof_6         | decentralized         | +4.61 ± 0.73*    |
+| spoof_6         | decentralized_defence | +2.80 ± 0.73*    |
+| spoof_6_range10 | centralized           | +0.21 ± 0.44     |
+| spoof_6_range10 | decentralized         | +4.46 ± 0.74*    |
+| spoof_6_range10 | decentralized_defence | +2.70 ± 0.87*    |
+
 ### headline: rmse_mean, paired difference from ours (* = significant)
 
 | condition    |   Independent | Independent - ours   |   Centralised | Centralised - ours   |   Centralised (clear rule) | Centralised (clear rule) - ours   |   KCF | KCF - ours    |   Decentralised (ours) |

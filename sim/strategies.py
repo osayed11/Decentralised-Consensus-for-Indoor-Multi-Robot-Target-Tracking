@@ -374,6 +374,11 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
       trust_floor   0.01: priors trusted less than this are dropped
       share_velocity True: adopt the velocity / mode of a neighbour that saw
                     the target more recently than my own filter
+      defence       False: check each neighbour's own sightings against what I see
+                    and against how far the target could have moved, ignore the
+                    ones that fail, and any neighbour caught ``strike_limit`` times in
+                    ``strike_window`` s (a compromised robot faking a relocation);
+                    ``max_target_speed`` (3 m/s) bounds the travel
       broadcast_period 0: seconds between estimate broadcasts (0 = every step);
                     fresh sightings are always sent at once
     """
@@ -381,7 +386,8 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
 
     def __init__(self, engine: str = "icf_ms", weighting: str = "soft", share_absence: bool = True,
                  absence_update: str = "truncate", trust_floor: float = 0.01,
-                 broadcast_period: float = 0.0, share_velocity: bool = True, advance_sightings: bool = True, **kwargs):
+                 broadcast_period: float = 0.0, share_velocity: bool = True, advance_sightings: bool = True, defence: bool = False,
+                 strike_limit: int = 3, strike_window: float = 10.0, max_target_speed: float = 3.0, accuse_quorum: int = 2, **kwargs):
         if engine not in ENGINES:
             raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
         if weighting not in WEIGHTINGS:
@@ -394,6 +400,12 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
         self.broadcast_period = float(broadcast_period)
         self.share_velocity = bool(share_velocity)
         self.advance_sightings = bool(advance_sightings)
+        self.defence = bool(defence)
+        self.strike_limit, self.strike_window = int(strike_limit), float(strike_window)
+        self.max_target_speed = float(max_target_speed)
+        self.accuse_quorum = int(accuse_quorum)
+        self._accusations: Dict[Tuple[int, int], Dict[int, float]] = {}   # (me, suspect) -> accuser -> time
+        self._strikes: Dict[Tuple[int, int, int], List[float]] = {}
         self._last_prior_sent: Dict[Tuple[int, int], float] = {}
         self.engine, self.weighting = engine, weighting
         self.share_absence, self.trust_floor = share_absence, trust_floor
@@ -405,6 +417,8 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
         self._degree: Dict[int, int] = {}               # robots heard from this step
         self._applied: Dict[Tuple[int, int], set] = {}  # neighbour checks already used (sender, t_obs)
         self._last_prior_sent = {}
+        self._strikes = {}
+        self._accusations = {}
         self._events: Dict[Tuple[int, int], List[str]] = {}
 
     def extra_events(self, robot, target_id):
@@ -437,6 +451,65 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
         if out is not belief:
             events.append("neighbour_absence_truncate")
         return out
+
+    def _accused_by(self, robot_id: int, t: float) -> List[int]:
+        """Neighbours I have caught myself (strikes from my own evidence)."""
+        return sorted({j for (i, j, _), log in self._strikes.items()
+                       if i == robot_id and sum(t - x <= self.strike_window for x in log) >= self.strike_limit})
+
+    def _contradicted(self, robot, claim, cov, lag, own_sight) -> bool:
+        """A neighbour's fresh claim "the target is at ``claim``" against what I
+        see now: provably false if my own sighting is far from it (there is one
+        target), or if I could see that spot and saw no target there."""
+        cfg = self.config
+        if own_sight is not None:
+            z, R, _ = own_sight
+            S = np.asarray(R, float) + np.asarray(cov, float) + (cfg.init_speed_std * lag) ** 2 * np.eye(2)
+            return mahalanobis2(np.asarray(claim, float) - z, S) > cfg.gate
+        std = float(np.sqrt(np.trace(np.asarray(cov, float)) / 2))
+        return std <= 1.0 and self.belief_in_view(robot, Belief(mean=np.asarray(claim, float)))
+
+    def _impossible(self, claim, R, t_obs, local) -> bool:
+        """The claim puts the target further from my current estimate than it
+        could have travelled since that estimate was last confirmed by a
+        sighting (``max_target_speed``): a fabricated relocation."""
+        if not local.valid or local.cov is None or not np.isfinite(local.last_seen):
+            return False
+        reach = self.max_target_speed * max(0.0, t_obs - local.last_seen)
+        slack = 3.0 * float(np.sqrt(np.linalg.eigvalsh(np.asarray(local.cov, float) + np.asarray(R, float)).max()))
+        return float(np.linalg.norm(np.asarray(claim, float) - local.mean)) > reach + slack
+
+    def _distrusted(self, robot, sender, target_id, m, own_sight, local, t, events) -> bool:
+        """Check a neighbour's first-hand claim (its own sighting) for provable
+        falsehood: too far from me to have been sensed by anyone within comm range,
+        contradicting what I see (see ``_contradicted``) or too far
+        from my estimate to be reached since it was last confirmed.  A caught
+        message is ignored at once; a sender caught ``strike_limit`` times in
+        ``strike_window`` s is ignored altogether.  Second-hand claims
+        (forwarded estimates) are not held against the sender: an honest relay
+        may be passing on a lie."""
+        fresh = 0.35                                   # s: older claims are legitimately stale
+        caught = False
+        if m.get("z") is not None and t - m["t_obs"] <= fresh:
+            out_of_reach = float(np.linalg.norm(np.asarray(m["z"], float) - robot.position)) > \
+                robot.comm_range + robot.sensor_range + 0.5      # the sender is within comm range of me
+            caught = (out_of_reach
+                      or self._contradicted(robot, m["z"], m["R"], max(0.0, t - m["t_obs"]), own_sight)
+                      or self._impossible(m["z"], m["R"], m["t_obs"], local))
+        key = (robot.id, sender, target_id)
+        log = [x for x in self._strikes.get(key, []) if t - x <= self.strike_window]
+        if caught:
+            log.append(t)
+        self._strikes[key] = log
+        for suspect in m.get("accused", ()):            # others' verified accusations
+            if suspect != robot.id and suspect != sender:
+                self._accusations.setdefault((robot.id, int(suspect)), {})[sender] = t
+        accusers = {a for a, ta in self._accusations.get((robot.id, sender), {}).items()
+                    if t - ta <= self.strike_window and a != sender}
+        ignored = caught or len(log) >= self.strike_limit or len(accusers) >= self.accuse_quorum
+        if ignored:
+            events.append("neighbour_ignored")
+        return ignored
 
     def update_belief(self, robot, target_id, observation, neighbor_messages, t):
         key = (robot.id, target_id)
@@ -484,6 +557,8 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
             if not m.get("consensus"):
                 continue
             j = m["sender"]
+            if self.defence and self._distrusted(robot, j, target_id, m, own_sight, local, t, events):
+                continue
             if m.get("mean") is not None:
                 b = Belief(mean=np.array(m["mean"], float), cov=np.array(m["cov"], float),
                            timestamp=m["t_sent"], last_seen=m["last_seen"], source="msg",
@@ -517,6 +592,12 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
         items += [(b.last_seen, False, False, b.mean, b.cov) for _, b, _ in nb_priors]
         items += [(ts, True, False, z, R) for _, z, R, ts, _ in nb_sights]
         ref = max(items, key=lambda it: (it[0], it[1], it[2]))
+        if self.defence and local.valid and not own_reset and own_sight is None:
+            # several equally fresh, conflicting claims and nothing of my own to
+            # check them against: take the one that continues my own track
+            newest = [it for it in items if it[0] >= ref[0] - 0.35]
+            if len(newest) > 1:
+                ref = min(newest, key=lambda it: float(np.linalg.norm(np.asarray(it[3], float) - local.mean)))
         ref_g, ref_seen = (ref[3], ref[4]), ref[0]
 
         def trust(mean, cov, seen):
@@ -670,8 +751,12 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
             if prior is not None or sight is not None:
                 if prior is not None:
                     self._last_prior_sent[key] = t
-                out.append((None, consensus_message(robot.id, target_id, prior, sight,
-                                                    self._degree.get(robot.id, 0), t)))
+                msg = consensus_message(robot.id, target_id, prior, sight, self._degree.get(robot.id, 0), t)
+                if self.defence:
+                    accused = self._accused_by(robot.id, t)
+                    if accused:
+                        msg["accused"] = accused
+                out.append((None, msg))
             elif not belief.valid and belief.absence_pos is not None and due:
                 self._last_prior_sent[key] = t
                 out.append((None, absence_message(robot.id, target_id, belief, t)))

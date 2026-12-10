@@ -153,6 +153,48 @@ def main() -> None:
         md.append("### broadcast rate: error against communication cost (means)\n\n"
                   + g.reset_index().to_markdown(index=False) + "\n")
 
+    # 5b. gating sensitivity: false resets against missed (short) relocations
+    gat = _read(args.dir, "gating")
+    if gat is not None:
+        g = gat[gat.strategy == "decentralized"].copy()
+        g["gate_prob"] = g.condition.str.extract(r"p([0-9.]+)_")[0].astype(float)
+        g["confirm"] = g.condition.str.extract(r"_c(\d+)")[0].astype(int)
+        m = g.groupby(["confirm", "gate_prob"])[["rmse_mean", "gate_false_reset_rate", "gate_missed_small_rate",
+                                                 "gate_false_outlier_rate"]].mean().reset_index()
+        fig, ax = plt.subplots(1, 2, figsize=(9, 3.6))
+        for c, d in m.groupby("confirm"):
+            ax[0].plot(d.gate_prob, d.gate_false_reset_rate, "o-", label=f"false resets, confirm={c}")
+            ax[0].plot(d.gate_prob, d.gate_missed_small_rate, "s--", label=f"missed short moves, confirm={c}")
+            ax[1].plot(d.gate_prob, d.rmse_mean, "o-", label=f"confirm={c}")
+        for a, yl in zip(ax, ("rate", "RMSE (m)")):
+            a.set_xscale("logit")
+            a.set_xlabel("gate probability (innovation gate)")
+            a.set_ylabel(yl)
+            a.legend(fontsize=7)
+        fig.tight_layout()
+        fig.savefig(os.path.join(fig_dir, "gating_tradeoff.png"), dpi=200)
+        plt.close(fig)
+        md.append("### gating sensitivity (decentralised; rates among scored gate decisions, means over 20 seeds)\n\n"
+                  + m.round(3).to_markdown(index=False) + "\n")
+
+    # 5c. adversarial: a compromised robot fabricates a relocation
+    adv = _read(args.dir, "adversarial")
+    if adv is not None:
+        t = adv.groupby(["condition", "strategy"], sort=False).rmse_mean.mean().unstack().round(2)
+        md.append("### adversarial: honest robots' RMSE (m) with one compromised robot (20 seeds)\n\n"
+                  + t.reset_index().to_markdown(index=False) + "\n")
+        rows = []
+        for cond in [c for c in adv.condition.unique() if c.startswith("spoof")]:
+            clean = "clean_" + cond.split("_")[1]
+            for st in ("centralized", "decentralized", "decentralized_defence"):
+                a = adv[(adv.condition == cond) & (adv.strategy == st)].set_index("seed").rmse_mean
+                b = adv[(adv.condition == clean) & (adv.strategy == st)].set_index("seed").rmse_mean
+                x = a - b
+                rows.append({"condition": cond, "strategy": st,
+                             "attack - clean": f"{x.mean():+.2f} ± {_ci(x):.2f}" + ("*" if abs(x.mean()) > _ci(x) else "")})
+        md.append("### adversarial: harm of the attack, paired with the same robots without it\n\n"
+                  + pd.DataFrame(rows).to_markdown(index=False) + "\n")
+
     # 6. headline, los, multi-target tables
     for name in ("headline", "los", "multitarget"):
         df = _read(args.dir, name)

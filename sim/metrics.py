@@ -256,3 +256,34 @@ def mixture_calibration(df: pd.DataFrame, bins: int = 5) -> Dict[str, float]:
               for k in range(bins) if (idx == k).any())
     return {"mix_cov_pred": float(v["cover_pred"].mean()), "mix_cov_obs": float(hit.mean()),
             "mix_ece": float(ece), "mix_logscore": float(v["logscore"].mean())}
+
+
+def gating_metrics(log, ok: float = 1.0, bad: float = 3.0, confident: float = 0.5) -> Dict[str, float]:
+    """False resets and missed relocations of the innovation gate, scored with
+    the truth.  ``log`` has one row per gate decision with the belief's real
+    error before the sighting (``prior_error``) and the std it claimed.
+
+    * ``gate_false_outlier_rate``: of the decisions where the belief was right
+      (error <= ``ok`` m), the share flagged as an outlier (noise taken for a
+      relocation); ``gate_false_reset_rate``: the share that actually reset.
+    * ``gate_missed_rate``: of the decisions where the belief was confidently
+      wrong (error >= ``bad`` m while claiming a std <= ``confident`` m: the
+      target had moved), the share accepted as an ordinary measurement (the
+      movement smoothed away as noise).  A belief that admits it is unsure is
+      not counted: fusing a far sighting into it is the right thing to do.
+      ``gate_missed_small_rate`` is the same for short moves (error from
+      ``bad / 2`` to ``bad``)."""
+    keys = ("gate_decisions", "gate_false_outlier_rate", "gate_false_reset_rate", "gate_missed_rate",
+            "gate_missed_small_rate")
+    if not log:
+        return {k: np.nan for k in keys}
+    d = pd.DataFrame(log)
+    good = d[d["prior_error"] <= ok]
+    sure = d[d["prior_std"] <= confident]
+    wrong = sure[sure["prior_error"] >= bad]
+    small = sure[(sure["prior_error"] >= 0.5 * bad) & (sure["prior_error"] < bad)]      # a short move
+    return {"gate_decisions": float(len(d)),
+            "gate_false_outlier_rate": float(good["outlier"].mean()) if len(good) else np.nan,
+            "gate_false_reset_rate": float(good["reset"].mean()) if len(good) else np.nan,
+            "gate_missed_rate": float((~wrong["outlier"]).mean()) if len(wrong) else np.nan,
+            "gate_missed_small_rate": float((~small["outlier"]).mean()) if len(small) else np.nan}

@@ -80,6 +80,8 @@ class GateDecision:
     gate: float         # threshold used
     outlier: bool       # d2 > gate
     reset: bool         # the belief was reset (relocation declared)
+    prior_mean: Optional[tuple] = None   # the belief's position before the sighting, for scoring against the truth
+    prior_std: float = np.nan            # and the position std it claimed
 
 
 @dataclass
@@ -347,6 +349,8 @@ class Estimator:
             _, _, d2 = self.innovation(belief, z, R)
         outlier = d2 > self.config.gate
         reset = False
+        prior_mean = (float(belief.mean[0]), float(belief.mean[1]))
+        prior_std = float(np.sqrt(np.trace(belief.cov) / 2))
         if outlier:
             self._pending_outliers[key] = self._pending_outliers.get(key, 0) + 1
             if self._pending_outliers[key] >= self.config.confirm:
@@ -363,7 +367,7 @@ class Estimator:
         if reset or not outlier:
             belief = replace(belief, p_stay=1.0)           # a sighting says where it is now
         self._last_reset[key] = reset
-        self.decisions.append(GateDecision(t, robot_id, target_id, d2, self.config.gate, outlier, reset))
+        self.decisions.append(GateDecision(t, robot_id, target_id, d2, self.config.gate, outlier, reset, prior_mean, prior_std))
         return belief
 
     def relocation_detected(self, robot_id: int, target_id: int) -> bool:

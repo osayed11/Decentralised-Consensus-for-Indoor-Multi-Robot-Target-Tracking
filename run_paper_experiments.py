@@ -31,6 +31,7 @@ STRATS = {"independent": ("independent", {}),
           "centralized_clear": ("centralized", {}),
           "kcf": ("kcf", {}),
           "decentralized": ("decentralized", {}),
+          "decentralized_defence": ("decentralized", {"defence": True}),
           "decentralized_p0.5": ("decentralized", {"broadcast_period": 0.5}),
           "decentralized_p1": ("decentralized", {"broadcast_period": 1.0}),
           "decentralized_p2": ("decentralized", {"broadcast_period": 2.0}),
@@ -50,6 +51,17 @@ EXPERIMENTS = {
     "multitarget": ([("2", {"n_targets": 2}), ("3", {"n_targets": 3})], MAIN, 10),
     "carryspeed": ([("0.6", {"carry_speed": 0.6}), ("1.2", {"carry_speed": 1.2}), ("2.4", {"carry_speed": 2.4}),
                     ("teleport", {"target_motion": "teleport"})], MAIN, 20),
+    # one compromised robot (the last) fabricates a relocation from t = 60; its own error is not scored.
+    # "clean" has the same robots, the attack never starts.
+    "adversarial": ([("clean_4", {"n_robots": 4, "n_spoofers": 1, "spoof_start": 1e9}),
+                     ("spoof_4", {"n_robots": 4, "n_spoofers": 1}),
+                     ("clean_6", {"n_robots": 6, "n_spoofers": 1, "spoof_start": 1e9}),
+                     ("spoof_6", {"n_robots": 6, "n_spoofers": 1}),
+                     ("spoof_6_range10", {"n_robots": 6, "n_spoofers": 1, "comm_range": 10.0})],
+                    ["independent", "centralized", "decentralized", "decentralized_defence"], 20),
+    "gating": ([(f"p{p:g}_c{c}", {"kw": {"gate_prob": p, "confirm": c}})
+                for c in (1, 3) for p in (0.5, 0.8, 0.9, 0.95, 0.99, 0.999, 0.9999)],
+               ["independent", "decentralized"], 20),
     "rate": ([("default", {}), ("teamsize8", {"n_robots": 8})],
              ["independent", "centralized", "decentralized", "decentralized_p0.5", "decentralized_p1",
               "decentralized_p2", "decentralized_p5"], 20),
@@ -58,12 +70,15 @@ METRICS = ["rmse_mean", "rmse_worst", "frac_robots_localised", "time_all_localis
            "reloc_err_mean", "reloc_time_all", "reloc_found_all", "n_moves_scored",
            "coordinator_failure_err_before", "coordinator_failure_err_after",
            "nees_mean", "nees_median", "nees_frac_in_95", "mix_cov_pred", "mix_cov_obs", "mix_ece", "mix_logscore",
+           "n_neighbours_ignored", "gate_decisions", "gate_false_outlier_rate", "gate_false_reset_rate", "gate_missed_rate", "gate_missed_small_rate",
            "messages_sent", "messages_delivered", "bytes_sent", "n_neighbour_resets", "n_neighbour_absences"]
 
 
 def _config(strategy: str, overrides: dict) -> SimConfig:
     strat, kw = STRATS[strategy]
-    return SimConfig.from_file(BASE).with_overrides(strategy=strat, strategy_kwargs=dict(kw),
+    overrides = dict(overrides)
+    kw = dict(kw, **overrides.pop("kw", {}))      # "kw": strategy options set by the condition
+    return SimConfig.from_file(BASE).with_overrides(strategy=strat, strategy_kwargs=kw,
                                                     query_interval=None, query_times=[], **overrides)
 
 

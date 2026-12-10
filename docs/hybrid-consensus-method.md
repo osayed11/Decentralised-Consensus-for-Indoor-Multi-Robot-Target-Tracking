@@ -138,7 +138,7 @@ All components are implemented and tested (`tests/test_consensus.py`, `tests/tes
 
 - **Simplified world:** known map, perfect self-localisation, a sensor that never misses or reports false targets, and a uniformly random destination for the carried target.
 - **Model knowledge:** the estimator and the trust weight assume the mean rest and walk times are known.
-- **Trust:** the most recent sighting is taken as the reference, so a robot reporting a fabricated recent sighting could mislead its neighbours.
+- **Trust:** the most recent sighting is taken as the reference, so a robot reporting a fabricated recent sighting misleads its neighbours (section 13: +3.7 m RMSE from one compromised robot; the `defence` option removes only 30 to 40% of the harm).
 - **Calibration:** the decentralised estimate is overconfident in the tail after unseen moves (see results).
 - **Communication:** decentralised sends more messages than the centralised method, and the cost grows with team size and range.
 
@@ -152,6 +152,55 @@ The full account is in `docs/calibration-findings.md`. In short:
 - **Effect.** Median normalised error 1.74 to 1.21, mean 23.5 to 16.3, steps within the 95% bound 74% to 77%, default RMSE 3.70 to 3.64; gap to centralised at 2.4 m/s 0.86 to 0.57.
 - **Mixture calibration.** With `p_stay` the estimate is a mixture (Gaussian with probability `p_stay`, else anywhere in the area). `mix_cov_pred` is the predicted probability that the truth lies inside the 95% ellipse and `mix_cov_obs` how often it did; `mix_ece` is the gap over bins; `mix_logscore` the mean log density of the truth.
 - **Limitations.** The binned gap is still larger than centralised. The estimator assumes an exponential rest time while the simulator draws a uniform 30 to 90 s, so the move hazard is wrong in shape. An earlier version that fed `p_stay` back into the empty-check rule made accuracy worse (default RMSE 3.64 to 3.89, repeated checks compounded), so the rule still uses the age of the last sighting and `p_stay` is only reported.
+
+## 13. Items from the project proposal
+
+### Gating sensitivity (secondary metric)
+
+Each innovation-gate decision is scored against the truth (`sim/metrics.py: gating_metrics`): a decision where the belief was right (error up to 1 m) that flagged an outlier is a *false outlier* (it is a *false reset* if it went on to reset); a decision where the belief was confidently wrong (error of 3 m or more while claiming a std of 0.5 m or less) that accepted the sighting as a measurement is a *missed relocation*; for short moves (1.5 to 3 m) the same count is `gate_missed_small_rate`. A belief that admits it is unsure is not counted: fusing a far sighting into it is correct.
+
+Decentralised, 20 seeds, gate probability swept from 0.5 to 0.9999, with `confirm` (consecutive outliers before a reset) 1 or 3 (`results/paper/gating.csv`, figure `gating_tradeoff.png`):
+
+| gate probability | false resets, confirm 1 | false resets, confirm 3 | missed short moves, confirm 3 | RMSE (m), confirm 3 |
+|---|---|---|---|---|
+| 0.5 | 0.55 | 0.074 | 0.00 | 3.89 |
+| 0.9 | 0.135 | 0.006 | 0.009 | 3.79 |
+| 0.95 | 0.061 | 0.001 | 0.04 | 3.57 |
+| 0.99 | 0.011 | 0.000 | 0.50 | 3.47 |
+| 0.9999 | 0.000 | 0.000 | 0.50 | 3.46 |
+
+So there is a trade-off: loosening the gate gives false resets, tightening it makes short relocations vanish into the noise (50% missed from 0.99 upwards with `confirm` 3). Requiring three outliers in a row removes almost all false resets at every gate setting, at the price of a slower response to a genuine move; RMSE is best at a tight gate (0.99 to 0.999), so the default (0.99, confirm 3) is a reasonable point. No large relocation (3 m or more) was missed at any setting.
+
+### Adversarial robot (the proposal's possible extension)
+
+`n_spoofers` of the robots (the last ones) are compromised from `spoof_start` (60 s): every step they report the target at a fabricated position, a fixed spot 8 m from where it was, a relocation that never happened. The compromised robots are left out of the accuracy metrics; the control has the same robots with the attack never starting.
+
+**The attack.** It is severe for the decentralised method and not for the centralised one (20 seeds, honest robots' RMSE, `results/paper/adversarial.csv`):
+
+| | clean | attacked | harm (paired) |
+|---|---|---|---|
+| independent, 4 robots | 5.25 | 5.24 | none |
+| centralised, 4 robots | 2.68 | 2.72 | +0.04 ± 0.32 |
+| decentralised, 4 robots | 3.33 | 7.05 | +3.72 ± 0.80* |
+| decentralised, 6 robots | 2.56 | 7.16 | +4.61 ± 0.73* |
+
+A single compromised robot makes the decentralised method worse than not communicating at all. The reason is the design rule that the newest sighting is the reference: a robot that reports a fresh sighting every step is always the newest. The centralised server is not fooled because one global estimate, kept current by every honest robot, is what each claim is tested against. An oracle that simply ignores the compromised robot recovers the clean error (3.72 against 3.68 over 16 seeds), so all of the harm comes through its messages.
+
+**The defence** (`defence: true`, default off). Each robot checks every neighbour's *own* sighting (a forwarded estimate is not held against the sender, since an honest relay may be passing on a lie):
+1. it is further from me than anyone within communication range could sense (comm range plus sensor range);
+2. it is far from my own sighting at the same time (there is one target), or lies where I could see and saw nothing;
+3. it is further from my estimate than the target could have travelled since the estimate was last confirmed (`max_target_speed`).
+A message that fails is ignored at once; a neighbour caught three times in 10 s, or accused by two other robots (each accuser broadcasts the neighbours it has caught itself, so one false accuser cannot isolate an honest robot), is ignored altogether. When several equally fresh claims conflict and I have nothing of my own to check them against, I take the one that continues my own track.
+
+| | clean | attacked | harm | defence against none |
+|---|---|---|---|---|
+| 4 robots | 3.24 | 5.98 | +2.74 ± 0.74* | -1.07 ± 0.36* |
+| 6 robots | 2.66 | 5.47 | +2.80 ± 0.73* | -1.69 ± 0.53* |
+| 6 robots, range 10 m | | 5.36 | +2.70 ± 0.87* | -1.65 ± 0.60* |
+
+The defence costs nothing without an attack (3.24 against 3.33 with 4 robots, 2.66 against 2.56 with 6) and removes 30 to 40% of the harm. It is not enough: the harm is still +2.7 m.
+
+**Why it stops there.** A robot that has not seen the target for a while has nothing to check a claim against: the target may genuinely have moved, so a distant claim is neither provably false nor impossible. Only robots that look at the target, or at the fabricated spot, can catch the liar, and they catch it only after they get there. A fix needs a different kind of evidence (for example signed sightings, which this simulation does not model) or more redundancy than three or four robots offer. The defence also assumes the target moves continuously; it would reject a genuine teleport seen by a single robot while the others have recent estimates. Not modelled: a compromised robot that lies about being a witness, or that accuses honest robots in concert with others.
 
 ## References
 

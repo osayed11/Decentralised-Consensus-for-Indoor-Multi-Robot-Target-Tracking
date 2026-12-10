@@ -198,6 +198,7 @@ Options (`strategy_kwargs`), for the ablations:
 | `broadcast_period` | `0` | seconds between estimate broadcasts (0 = every step); fresh sightings are always sent at once |
 | `share_velocity` / `advance_sightings` | `true` | adopt the velocity of a neighbour that saw the target more recently; carry a neighbour's one-step-old sighting forward by the velocity |
 | `keep_velocity_correlation` (estimator) | `true` | after an outside position correction keep the velocity's correlation with position, so velocity is still learnt |
+| `defence` | `false` | check each neighbour's own sightings (out of reach of anyone within comm range, contradicting my own sighting or a spot I can see to be empty, or too far from my estimate to have been travelled since it was last confirmed) and ignore the ones that fail; a neighbour caught `strike_limit` (3) times in `strike_window` (10 s), or accused by `accuse_quorum` (2) others, is ignored altogether; `max_target_speed` (3 m/s) bounds the travel |
 
 The centralised strategy accepts the same empty-check rule
 (`strategy_kwargs: {absence_update: truncate}`; default `clear`, the original
@@ -210,6 +211,8 @@ The report experiments use `truncate` for the main centralised comparator and
 measurement fusion plus a consensus term on the estimates, with no relocation
 handling, no empty-check sharing, and no protection against counting a
 sighting twice.
+
+Compromised robots (`n_spoofers`, `spoof_start`, `spoof_offset` in the config) report every target at a fabricated position from `spoof_start`; they are left out of the accuracy metrics. Gate decisions are scored against the truth (`gate_false_reset_rate`, `gate_false_outlier_rate`, `gate_missed_rate`, `gate_missed_small_rate`; see `sim/metrics.py`) and `n_neighbours_ignored` counts messages dropped by the defence.
 
 Trials report `n_neighbour_resets`, `n_neighbour_absences` (cleared) and
 `n_neighbour_truncations` (narrowed, not cleared) next to
