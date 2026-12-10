@@ -231,5 +231,28 @@ def consistency_metrics(df: pd.DataFrame) -> Dict[str, float]:
     v = df["nees"].dropna()
     if v.empty:
         return {"nees_mean": np.nan, "nees_median": np.nan, "nees_frac_in_95": np.nan}
-    return {"nees_mean": float(v.mean()), "nees_median": float(v.median()),
-            "nees_frac_in_95": float((v <= CHI2_2DOF_95).mean())}
+    out = {"nees_mean": float(v.mean()), "nees_median": float(v.median()),
+           "nees_frac_in_95": float((v <= CHI2_2DOF_95).mean())}
+    if "cover_pred" in df:
+        out.update(mixture_calibration(df))
+    return out
+
+
+def mixture_calibration(df: pd.DataFrame, bins: int = 5) -> Dict[str, float]:
+    """Calibration of the estimate read as a mixture: with probability ``p_stay``
+    the target is inside the Gaussian, else anywhere in the area.  For every
+    step, ``cover_pred`` is the probability that the true position lies inside
+    the Gaussian's 95% ellipse; ``mix_cov_obs`` is how often it did.  ``mix_ece``
+    is the mean gap between the two over bins of the predicted probability
+    (0 = calibrated) and ``mix_logscore`` the mean log density of the truth
+    (higher is better)."""
+    v = df.dropna(subset=["nees", "cover_pred"])
+    if v.empty:
+        return {"mix_cov_pred": np.nan, "mix_cov_obs": np.nan, "mix_ece": np.nan, "mix_logscore": np.nan}
+    hit = (v["nees"] <= CHI2_2DOF_95).astype(float)
+    edges = np.quantile(v["cover_pred"], np.linspace(0, 1, bins + 1))
+    idx = np.clip(np.searchsorted(edges[1:-1], v["cover_pred"], side="right"), 0, bins - 1)
+    ece = sum(abs(hit[idx == k].mean() - v["cover_pred"][idx == k].mean()) * (idx == k).mean()
+              for k in range(bins) if (idx == k).any())
+    return {"mix_cov_pred": float(v["cover_pred"].mean()), "mix_cov_obs": float(hit.mean()),
+            "mix_ece": float(ece), "mix_logscore": float(v["logscore"].mean())}

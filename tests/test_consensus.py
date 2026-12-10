@@ -311,10 +311,12 @@ def test_mixture_rule_clears_an_old_estimate_but_narrows_a_recent_one():
     r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=99.0)
     assert s.update_belief(r, 0, None, [a], 100.1).valid                 # seen 1 s ago: probably still near
     s, r = _absence_setup()
-    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0)
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0,
+                                p_stay=float(np.exp(-100.0 / 60.0)))   # unseen for 100 s
     assert not s.update_belief(r, 0, None, [a], 100.1).valid             # seen 100 s ago: likely moved
     s, r = _absence_setup(absence_keep="mass")
-    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0)
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=0.0,
+                                p_stay=float(np.exp(-100.0 / 60.0)))   # unseen for 100 s
     assert s.update_belief(r, 0, None, [a], 100.1).valid                 # mass rule ignores age
 
 
@@ -339,7 +341,8 @@ def test_centralised_truncate_narrows_where_the_old_rule_clears():
     s.bind(ENV)
     again = s._receive_absence(out["truncate"], a)                      # the same check twice: no change
     np.testing.assert_allclose(again.mean, out["truncate"].mean)
-    old = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=0.0, last_seen=0.0)
+    old = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=0.0, last_seen=0.0,
+                 p_stay=float(np.exp(-100.0 / 60.0)))
     late = Belief(last_absence=100.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
     assert not s._receive_absence(old, messages.absence_message(99, 0, late, 100.0)).valid      # seen long ago: likely moved
 
@@ -386,3 +389,59 @@ def test_kcf_isolated_robot_equals_independent_and_neighbour_sighting_helps():
     msg = messages.consensus_message(0, 0, None, (np.array([3.0, 8.0]), SIGMA ** 2 * np.eye(2), 0.0), 1, 0.0)
     b = k.update_belief(r2, 0, None, [msg], 0.1)
     assert b.valid and np.linalg.norm(b.mean - [3.0, 8.0]) < 0.5
+
+
+def test_a_neighbour_tracks_a_carried_target_better_with_velocity_handling():
+    """Robot 0 watches a target carried at 1.2 m/s, robot 1 only hears about it.
+    Advancing the neighbour's sightings and keeping the velocity-position
+    correlation leave robot 1 with a smaller lag than the position-only fusion."""
+    def lag(**kw):
+        errs = []
+        for seed in range(6):
+            net = Net(2, [(0, 1)], rng=seed, **kw)
+            for k in range(80):
+                truth = np.array([3.0, 3.0]) + np.array([1.2, 0.0]) * k * DT
+                net.step({0: truth})
+                if k >= 40:
+                    errs.append(np.linalg.norm(net.belief(1).mean - truth))
+        return float(np.mean(errs))
+    assert lag() < lag(advance_sightings=False, share_velocity=False, keep_velocity_correlation=False)
+
+
+# ---- the estimate as a mixture: probability the target has not been moved -------------
+def test_p_stay_decays_with_time_and_a_sighting_restores_it():
+    from sim.estimator import Estimator, EstimatorConfig
+    est = Estimator(EstimatorConfig())
+    b = est.update(0, 0, Belief(), np.array([5.0, 5.0]), 0.1, 0.0)
+    assert b.p_stay == 1.0
+    later = est.predict(b, 30.0)
+    assert later.p_stay == pytest.approx(np.exp(-30.0 / est.config.mean_rest))
+    again = est.update(0, 0, later, np.array([5.0, 5.0]), 0.1, 30.0)
+    assert again.p_stay == 1.0
+
+
+def test_neighbours_empty_check_lowers_p_stay_and_a_fresh_sighting_pins_it():
+    checked = Belief(last_absence=100.0, absence_pos=np.array([2.0, 1.0]), absence_radius=1.5)
+    a = messages.absence_message(1, 0, checked, 100.0)
+    s, r = _absence_setup()
+    r.beliefs[0] = Belief(mean=np.array([2.0, 2.0]), cov=4.0 * np.eye(2), timestamp=99.0, last_seen=99.0,
+                          p_stay=0.9)
+    out = s.update_belief(r, 0, None, [a], 100.1)
+    assert out.valid and out.p_stay < 0.9 * np.exp(-0.2 / 60.0)      # the check counts against "still here"
+    net = Net(2, [(0, 1)])
+    for k in range(30):
+        net.step({0: [3.0, 3.0]})
+    assert net.belief(1).p_stay == pytest.approx(1.0)                # neighbour's sightings keep it pinned
+    for k in range(20):
+        net.step({})
+    assert net.belief(1).p_stay < 1.0 and net.belief(0).p_stay < 1.0
+
+
+def test_mixture_calibration_is_zero_gap_when_hits_match_predictions():
+    import pandas as pd
+    from sim.metrics import mixture_calibration
+    rng = np.random.default_rng(0)
+    pred = rng.uniform(0.5, 0.95, 20000)
+    nees = np.where(rng.uniform(size=pred.size) < pred, 1.0, 50.0)
+    out = mixture_calibration(pd.DataFrame({"nees": nees, "cover_pred": pred, "logscore": -1.0}))
+    assert out["mix_ece"] < 0.02 and abs(out["mix_cov_obs"] - out["mix_cov_pred"]) < 0.01

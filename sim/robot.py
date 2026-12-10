@@ -30,6 +30,8 @@ class Belief:
     velocity: Optional[np.ndarray] = None    # blended velocity estimate, m/s
     p_moving: float = float("nan")           # probability the target is being carried
     imm: Optional[dict] = None               # per-model states; internal to sim/estimator.py
+    p_stay: float = 1.0                      # probability the target has not been moved since this belief's last sighting
+                                             # (else it is somewhere else in the area): the weight of the Gaussian
 
     @property
     def valid(self) -> bool:

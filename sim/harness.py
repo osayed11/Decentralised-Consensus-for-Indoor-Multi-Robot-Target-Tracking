@@ -15,7 +15,7 @@ from .dispatch import Dispatcher, DispatchResult
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
-from .metrics import accuracy_metrics, consistency_metrics, failure_impact_summary, relocation_summary
+from .metrics import CHI2_2DOF_95, accuracy_metrics, consistency_metrics, failure_impact_summary, relocation_summary
 from .robot import Belief, Robot
 from .strategies import CoordinationStrategy, make_strategy
 from .target import Target
@@ -379,11 +379,21 @@ class Simulation:
                 b = r.beliefs.get(tg.id, Belief())
                 err = float(np.linalg.norm(b.mean - tg.position)) if b.valid else np.nan
                 # normalised estimation error d' P^-1 d (chi-square, 2 dof, if consistent)
-                nees = np.nan
+                nees = cover_pred = logscore = np.nan
                 if b.valid and b.cov is not None and not r.failed:
                     d = np.asarray(b.mean, float) - tg.position
                     try:
-                        nees = float(d @ np.linalg.solve(np.asarray(b.cov, float), d))
+                        C = np.asarray(b.cov, float)
+                        nees = float(d @ np.linalg.solve(C, d))
+                        # the estimate as a mixture: with probability p_stay the target is
+                        # where the Gaussian says, else anywhere in the area (uniform)
+                        area = max(float(self.env.reachable.sum()) * self.env.resolution ** 2, 1e-6)
+                        det = float(np.linalg.det(C))
+                        p = float(b.p_stay)
+                        cover_pred = p * 0.95 + (1 - p) * min(1.0, np.pi * CHI2_2DOF_95 * np.sqrt(det) / area)
+                        pl = min(p, 0.99)          # never claim certainty, so one surprise is a large but finite penalty
+                        logscore = float(np.logaddexp(np.log(pl) - 0.5 * nees - np.log(2 * np.pi * np.sqrt(det)),
+                                                      np.log(1 - pl) - np.log(area)))
                     except np.linalg.LinAlgError:
                         pass
                 # metric error: failed robots excluded, no belief = guess the building centre
@@ -404,7 +414,7 @@ class Simulation:
                     "p_moving": b.p_moving if b.valid else np.nan,
                     "error": err,
                     "error_eval": err_eval,
-                    "nees": nees,
+                    "nees": nees, "cover_pred": cover_pred, "logscore": logscore,
                     "has_belief": b.valid,
                     "observed": r.last_observations.get(tg.id) is not None,
                     "robot_failed": r.failed, "robot_mode": r.mode,

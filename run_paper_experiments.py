@@ -57,7 +57,7 @@ EXPERIMENTS = {
 METRICS = ["rmse_mean", "rmse_worst", "frac_robots_localised", "time_all_localised", "search_success_all",
            "reloc_err_mean", "reloc_time_all", "reloc_found_all", "n_moves_scored",
            "coordinator_failure_err_before", "coordinator_failure_err_after",
-           "nees_mean", "nees_median", "nees_frac_in_95",
+           "nees_mean", "nees_median", "nees_frac_in_95", "mix_cov_pred", "mix_cov_obs", "mix_ece", "mix_logscore",
            "messages_sent", "messages_delivered", "bytes_sent", "n_neighbour_resets", "n_neighbour_absences"]
 
 

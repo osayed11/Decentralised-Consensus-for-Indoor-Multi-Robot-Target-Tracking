@@ -150,6 +150,7 @@ class _SharedEstimatorBase(CoordinationStrategy):
             return None
         newer = t_obs > belief.last_absence
         return replace(belief, mean=g[0], cov=g[1] + self.config.min_cov * np.eye(2), source="neighbour_absence",
+                       p_stay=float(min(belief.p_stay, keep)) if self.absence_keep == "mixture" else belief.p_stay,
                        last_absence=t_obs if newer else belief.last_absence,
                        absence_pos=np.array(pos, float) if newer else belief.absence_pos,
                        absence_radius=float(radius) if newer else belief.absence_radius)
@@ -371,6 +372,8 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
                     model | "mass" if less than absence_floor (0.05) of
                     its mass survives
       trust_floor   0.01: priors trusted less than this are dropped
+      share_velocity True: adopt the velocity / mode of a neighbour that saw
+                    the target more recently than my own filter
       broadcast_period 0: seconds between estimate broadcasts (0 = every step);
                     fresh sightings are always sent at once
     """
@@ -378,7 +381,7 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
 
     def __init__(self, engine: str = "icf_ms", weighting: str = "soft", share_absence: bool = True,
                  absence_update: str = "truncate", trust_floor: float = 0.01,
-                 broadcast_period: float = 0.0, **kwargs):
+                 broadcast_period: float = 0.0, share_velocity: bool = True, advance_sightings: bool = True, **kwargs):
         if engine not in ENGINES:
             raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")
         if weighting not in WEIGHTINGS:
@@ -389,6 +392,8 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
             raise ValueError("broadcast_period must be >= 0")
         super().__init__(absence_update=absence_update, **kwargs)
         self.broadcast_period = float(broadcast_period)
+        self.share_velocity = bool(share_velocity)
+        self.advance_sightings = bool(advance_sightings)
         self._last_prior_sent: Dict[Tuple[int, int], float] = {}
         self.engine, self.weighting = engine, weighting
         self.share_absence, self.trust_floor = share_absence, trust_floor
@@ -483,14 +488,23 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
                 b = Belief(mean=np.array(m["mean"], float), cov=np.array(m["cov"], float),
                            timestamp=m["t_sent"], last_seen=m["last_seen"], source="msg",
                            velocity=None if m.get("velocity") is None else np.array(m["velocity"], float),
-                           p_moving=m.get("p_moving", float("nan")))
+                           p_moving=m.get("p_moving", float("nan")), p_stay=float(m.get("p_stay", 1.0)))
                 b = self.estimator.predict(b, t)
                 if not belief_contradicted(b.mean, b.last_seen, local):
                     nb_priors.append((j, b, m.get("degree", 0)))
             if m.get("z") is not None:
                 lag = max(0.0, t - m["t_obs"])     # the target may have moved since
                 R = np.array(m["R"], float) + (cfg.init_speed_std * lag) ** 2 * np.eye(2)
-                nb_sights.append((j, np.array(m["z"], float), R, m["t_obs"], m.get("degree", 0)))
+                z = np.array(m["z"], float)
+                if self.advance_sightings and lag > 0:
+                    # carry the sighting forward by the velocity I know of (the
+                    # sender's if it came along, else mine) so it is not a step behind
+                    v = m.get("velocity")
+                    if v is None and local.valid:
+                        v = local.velocity
+                    if v is not None:
+                        z = z + lag * np.asarray(v, float)
+                nb_sights.append((j, z, R, m["t_obs"], m.get("degree", 0)))
         if not nb_priors and not nb_sights:
             return local
 
@@ -548,7 +562,9 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
             self._out[key]["prior"] = Belief(mean=fwd[0], cov=fwd[1] + cfg.min_cov * np.eye(2), timestamp=t,
                                              last_seen=max(self._seen_of(priors, items, nb_priors, own_prior)
                                                            + self._sight_times(sights, nb_sights, own_sight, exclude_own=True)),
-                                             source="consensus", velocity=local.velocity, p_moving=local.p_moving)
+                                             source="consensus", velocity=local.velocity, p_moving=local.p_moving,
+                                             p_stay=self._stay_weight(priors, own_prior, nb_priors,
+                                                                      any(x[3] != "own" for x in sights), local.p_stay))
 
         # 6. write back: fused position; velocity / mode from my filter, or from
         #    the reference if I reset to my neighbours' information
@@ -559,12 +575,41 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
             base = replace(local, imm=None,
                            velocity=None if ref_prior is None else ref_prior.velocity,
                            p_moving=float("nan") if ref_prior is None else ref_prior.p_moving)
+        elif self.share_velocity:
+            # A neighbour that has seen the target more recently than my own
+            # filter has also learnt its velocity; my filter only ever saw the
+            # position change, so adopt theirs (otherwise my estimate lags a
+            # carried target while claiming a tight covariance).
+            mine = own_prior.last_seen if own_prior is not None else -np.inf
+            kept = {p[3] for p in priors}
+            newer = [b for j, b, _ in nb_priors if j in kept and b.last_seen > mine + 1e-9
+                     and b.velocity is not None and np.isfinite(b.p_moving)]
+            if newer:
+                src = max(newer, key=lambda b: b.last_seen)
+                base = replace(local, imm=None, velocity=src.velocity, p_moving=src.p_moving)
         if neighbour_reset:
             events.append("neighbour_reset")
         mean, cov = fused
         cov = 0.5 * (cov + cov.T) + cfg.min_cov * np.eye(2)
-        return replace(base, mean=mean, cov=cov, timestamp=t, last_seen=max(seen, local.last_seen if local.valid else -np.inf),
+        # weight of the Gaussian: a fresh sighting pins the position; otherwise
+        # the weighted average of the priors it was built from
+        p_stay = self._stay_weight(priors, own_prior, nb_priors, bool(sights), local.p_stay)
+        return replace(base, mean=mean, cov=cov, timestamp=t, p_stay=p_stay, last_seen=max(seen, local.last_seen if local.valid else -np.inf),
                        source="consensus")
+
+    @staticmethod
+    def _stay_weight(priors, own_prior, nb_priors, has_sighting: bool, default: float) -> float:
+        """Probability that the fused Gaussian still describes the target (it
+        has not been moved): 1 with a fresh sighting, else the average of the
+        priors' own weights, weighted as they were fused."""
+        if has_sighting:
+            return 1.0
+        by_src = {j: b.p_stay for j, b, _ in nb_priors}
+        num = den = 0.0
+        for w, _, _, src in priors:
+            p = own_prior.p_stay if src == "own" else by_src.get(src, 1.0)
+            num, den = num + w * p, den + w
+        return num / den if den > 0 else default
 
     def _fuse(self, priors, sights):
         """Fuse (weight, mean, cov, source) priors and (weight, z, R, source)

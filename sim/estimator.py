@@ -102,6 +102,7 @@ class EstimatorConfig:
                                          # with this time constant (Singer-style), so an unseen carry coasts
                                          # about speed * this far instead of straight through walls; with a
                                          # sighting it is plain constant velocity (no bias toward zero)
+    keep_velocity_correlation: bool = True  # after an outside position correction, keep the velocity's correlation with position
     rest_velocity_var: float = 1e-4      # (m/s)^2, velocity variance kept in the resting mode
 
     def __post_init__(self) -> None:
@@ -135,10 +136,12 @@ class Estimator:
         (``sighted``: a sighting follows, so the carried velocity is not decayed)."""
         if not belief.valid or belief.cov is None or not np.isfinite(belief.timestamp):
             return belief
+        # the target may have been moved since: the Gaussian's weight decays at the move rate
+        stay = belief.p_stay * float(np.exp(-max(0.0, t - belief.timestamp) / self.config.mean_rest))
         if self.config.model == "imm":
-            return self._imm_predict(belief, t, sighted)
+            return replace(self._imm_predict(belief, t, sighted), p_stay=stay)
         dt = max(0.0, t - belief.timestamp)
-        return replace(belief, cov=belief.cov + self.config.process_noise * dt * np.eye(2), timestamp=t)
+        return replace(belief, cov=belief.cov + self.config.process_noise * dt * np.eye(2), timestamp=t, p_stay=stay)
 
 
     # -- resting / carried (IMM) model ---------------------------------------
@@ -169,7 +172,28 @@ class Estimator:
         if np.allclose(mean_out, belief.mean) and np.allclose(cov_out, belief.cov):
             return st
         st = {"x": [x.copy() for x in st["x"]], "P": [P.copy() for P in st["P"]], "mu": st["mu"].copy()}
+        delta = np.asarray(belief.mean, float) - mean_out
         for j in range(2):
+            if self.config.keep_velocity_correlation:
+                # Condition on the new position marginal: the velocity keeps its
+                # correlation with position, so a position correction moves the
+                # velocity estimate as well (otherwise it is never learnt).
+                x, P = st["x"][j], st["P"][j]
+                C, Cpv = P[:2, :2], P[:2, 2:]
+                try:
+                    G = np.linalg.solve(C, Cpv).T                      # P_vp C^-1
+                except np.linalg.LinAlgError:
+                    G = None
+                if G is not None:
+                    Cf = np.asarray(belief.cov, float)
+                    Pvv = P[2:, 2:] - G @ Cpv + G @ Cf @ G.T
+                    x[2:] = x[2:] + G @ delta
+                    P[2:, 2:] = 0.5 * (Pvv + Pvv.T)
+                    P[:2, 2:] = Cf @ G.T
+                    P[2:, :2] = P[:2, 2:].T
+                    x[:2] = belief.mean
+                    P[:2, :2] = Cf
+                    continue
             st["x"][j][:2] = belief.mean
             st["P"][j][:2, :2] = belief.cov
             st["P"][j][:2, 2:] = 0.0
@@ -314,7 +338,7 @@ class Estimator:
         z = np.asarray(z, dtype=float)
         R = max(sensor_noise_std ** 2, self.config.min_cov) * np.eye(2)
         if not belief.valid or belief.cov is None:
-            return self._fresh(belief, z, R, t, source="own_obs")
+            return replace(self._fresh(belief, z, R, t, source="own_obs"), p_stay=1.0)
 
         if self.config.model == "imm":
             st, per_mode = self._imm_gate(belief, z, R)
@@ -336,6 +360,8 @@ class Estimator:
                 belief = self._imm_update(belief, st, per_mode, R, t)
             else:
                 belief = self.kalman_update(belief, z, R, t)
+        if reset or not outlier:
+            belief = replace(belief, p_stay=1.0)           # a sighting says where it is now
         self._last_reset[key] = reset
         self.decisions.append(GateDecision(t, robot_id, target_id, d2, self.config.gate, outlier, reset))
         return belief

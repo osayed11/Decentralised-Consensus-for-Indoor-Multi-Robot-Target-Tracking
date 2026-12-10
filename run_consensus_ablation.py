@@ -56,6 +56,9 @@ VARIANTS = {
     "no_trust_no_absence": ("decentralized", {"weighting": "none", "share_absence": False}),
     "absence_clear": ("decentralized", {"absence_update": "clear"}),
     "absence_mass": ("decentralized", {"absence_keep": "mass"}),
+    "no_velocity_fix": ("decentralized", {"share_velocity": False, "advance_sightings": False,
+                                          "keep_velocity_correlation": False}),
+    "no_velocity_correlation": ("decentralized", {"keep_velocity_correlation": False}),
 }
 
 METRICS = ["rmse_mean", "time_all_localised", "reloc_err_mean", "reloc_time_any", "reloc_time_all",

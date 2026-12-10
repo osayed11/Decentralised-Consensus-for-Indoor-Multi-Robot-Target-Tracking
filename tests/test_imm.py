@@ -113,3 +113,28 @@ def test_sim_runs_with_both_models_and_logs_p_moving():
             assert df.loc[df.has_belief, "p_moving"].between(0, 1).all()
         else:
             assert df["p_moving"].isna().all()
+
+
+def _carried_belief(est, v=(1.2, 0.0), n=40, dt=0.1):
+    """A belief tracking a target carried at velocity v (exact sightings)."""
+    b = Belief()
+    for k in range(n):
+        b = est.update(0, 0, b, np.array([5.0, 5.0]) + k * dt * np.array(v), 0.1, k * dt)
+    return b
+
+
+def test_outside_position_correction_updates_velocity_when_correlation_is_kept():
+    """A consensus step changes the position from outside.  With the velocity's
+    correlation with position kept, a correction along the motion changes the
+    velocity estimate; with it dropped, the velocity cannot be learnt that way."""
+    from dataclasses import replace
+    out = {}
+    for keep in (True, False):
+        est = Estimator(EstimatorConfig(keep_velocity_correlation=keep))
+        b = _carried_belief(est)
+        pred = est.predict(b, b.timestamp + 0.1)
+        shifted = replace(pred, mean=pred.mean + np.array([0.3, 0.0]), cov=pred.cov * 0.5)
+        nxt = est.predict(shifted, shifted.timestamp + 0.1)
+        out[keep] = (pred.velocity[0], nxt.velocity[0])
+    assert abs(out[True][1] - out[True][0]) > 1e-3          # velocity moved with the correction
+    assert abs(out[False][1] - out[False][0]) < abs(out[True][1] - out[True][0])

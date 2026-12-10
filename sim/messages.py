@@ -52,7 +52,8 @@ def belief_message(sender_id: int, target_id: int, belief: Belief, t: float) -> 
     # Copies prevent a receiver from mutating the server's filter state.
     if belief.imm is not None:
         msg.update(imm=deepcopy(belief.imm),
-                   velocity=deepcopy(belief.velocity), p_moving=float(belief.p_moving))
+                   velocity=deepcopy(belief.velocity), p_moving=float(belief.p_moving),
+                   p_stay=float(belief.p_stay))
     return msg
 
 
@@ -64,12 +65,12 @@ def consensus_message(sender_id: int, target_id: int, prior: Optional[Belief],
     sighting once without it also arriving inside a fused estimate."""
     msg = {"type": BELIEF, "consensus": True, "sender": sender_id, "target_id": target_id, "t_sent": t,
            "degree": int(degree), "mean": None, "cov": None, "last_seen": -np.inf,
-           "velocity": None, "p_moving": float("nan"), "z": None, "R": None, "t_obs": None}
+           "velocity": None, "p_moving": float("nan"), "p_stay": 1.0, "z": None, "R": None, "t_obs": None}
     if prior is not None and prior.valid:
         msg.update(mean=np.array(prior.mean, dtype=float), cov=np.array(prior.cov, dtype=float),
                    last_seen=float(prior.last_seen),
                    velocity=None if prior.velocity is None else np.array(prior.velocity, dtype=float),
-                   p_moving=float(prior.p_moving))
+                   p_moving=float(prior.p_moving), p_stay=float(prior.p_stay))
     if sighting is not None:
         z, R, t_obs = sighting
         msg.update(z=np.array(z, dtype=float), R=np.array(R, dtype=float), t_obs=float(t_obs))
@@ -100,7 +101,8 @@ def message_to_belief(msg: dict) -> Belief:
                   timestamp=msg["t_sent"], source="msg", last_seen=msg["last_seen"],
                   reset_count=msg["reset_count"], last_absence=msg.get("last_absence", -np.inf),
                   velocity=deepcopy(msg.get("velocity")),
-                  p_moving=msg.get("p_moving", float("nan")), imm=deepcopy(msg.get("imm")))
+                  p_moving=msg.get("p_moving", float("nan")), imm=deepcopy(msg.get("imm")),
+                  p_stay=float(msg.get("p_stay", 1.0)))
 
 
 def is_newer(msg: dict, belief: Belief) -> bool:
