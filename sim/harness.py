@@ -15,7 +15,7 @@ from .dispatch import Dispatcher, DispatchResult
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
-from .metrics import CHI2_2DOF_95, accuracy_metrics, consistency_metrics, failure_impact_summary, relocation_summary
+from .metrics import CHI2_2DOF_95, accuracy_metrics, consistency_metrics, gating_metrics, failure_impact_summary, relocation_summary
 from .robot import Belief, Robot
 from .strategies import CoordinationStrategy, make_strategy
 from .target import Target
@@ -70,6 +70,9 @@ class SimConfig:
     packet_loss_prob: float = 0.0
     robot_failures: Dict[int, float] = field(default_factory=dict)  # fixed-time: robot_id -> t
     robot_failure_prob: float = 0.0          # P(a robot fails during the trial), constant risk
+    n_spoofers: int = 0                      # compromised robots (the last ones) that fabricate a relocation
+    spoof_start: float = 60.0                # s, when they start
+    spoof_offset: float = 8.0                # m, how far from the truth the fabricated target position is
     robot_downtime: Optional[float] = None   # None = permanent, else seconds until it comes back
     keep_belief_on_recovery: bool = True     # False = reboot wipes the robot's beliefs
     coordinator_failure_prob: float = 0.0    # P(central server fails during the trial)
@@ -225,6 +228,11 @@ class Simulation:
 
         # logs
         self.step_log: List[dict] = []
+        self.spoofers = set(range(cfg.n_robots - cfg.n_spoofers, cfg.n_robots)) if cfg.n_spoofers > 0 else set()
+        self._fake: Dict[int, np.ndarray] = {}
+        self.spoof_rng = np.random.default_rng([self.seed, 7919])
+        self.gate_log: List[dict] = []       # own-sighting gate decisions scored against the truth
+        self._gate_seen = 0
         self.events: List[dict] = []
 
     # ---- main loop ---------------------------------------------------------
@@ -262,6 +270,8 @@ class Simulation:
         # 4. sense + belief update (stub) + relocation detection (stub)
         for r in self.robots:
             obs = r.sense(self.targets, self.env, self.robot_rngs[r.id], cfg.use_line_of_sight)
+            if r.id in self.spoofers and t >= cfg.spoof_start:
+                obs = self._spoofed(r, obs)
             msgs = r.inbox
             r.inbox = []
             if r.failed:
@@ -275,6 +285,8 @@ class Simulation:
                     self.events.append({"t": t, "event": "absence_detected", "robot_id": r.id, "target_id": tg.id})
                 for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
                     self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
+
+        self._score_gate_decisions()
 
         # 5. messaging (stub)
         for r in self.robots:
@@ -372,6 +384,44 @@ class Simulation:
                 self.events.append({"t": t, "event": "query", "query_id": res.query_id, "target_id": tg.id,
                                     "robot_id": res.robot_id, "reason": res.reason})
 
+    def _spoofed(self, r: Robot, obs: Dict[int, Optional[np.ndarray]]) -> Dict[int, Optional[np.ndarray]]:
+        """A compromised robot reports every target at a fabricated position, a
+        fixed spot ``spoof_offset`` m from where it was when the attack began:
+        a relocation that never happened, with a sighting that never was."""
+        out = dict(obs)
+        for tg in self.targets:
+            if tg.id not in self._fake:
+                for _ in range(200):
+                    ang = self.spoof_rng.uniform(0, 2 * np.pi)
+                    cand = tg.position + self.cfg.spoof_offset * np.array([np.cos(ang), np.sin(ang)])
+                    if self.env.is_reachable(cand):
+                        break
+                else:
+                    cand = self.env.random_free_position(self.spoof_rng, min_dist_from=[tg.position],
+                                                         min_dist=0.5 * self.cfg.spoof_offset)
+                self._fake[tg.id] = cand
+            out[tg.id] = self._fake[tg.id] + self.robot_rngs[r.id].normal(0, r.sensor_noise_std, 2)
+        return out
+
+    def _score_gate_decisions(self) -> None:
+        """Pair each new innovation-gate decision with how wrong the belief really
+        was, so false resets and missed relocations can be counted afterwards."""
+        est = getattr(self.strategy, "estimator", None)
+        if est is None:
+            return
+        decisions = est.decisions
+        if len(decisions) < self._gate_seen:
+            self._gate_seen = 0
+        truth = {tg.id: tg.position for tg in self.targets}
+        for d in decisions[self._gate_seen:]:
+            if d.prior_mean is None or d.target_id not in truth:
+                continue
+            err = float(np.hypot(d.prior_mean[0] - truth[d.target_id][0], d.prior_mean[1] - truth[d.target_id][1]))
+            self.gate_log.append({"t": d.t, "robot_id": d.robot_id, "target_id": d.target_id, "d2": d.d2,
+                                  "outlier": d.outlier, "reset": d.reset, "prior_error": err,
+                                  "prior_std": d.prior_std})
+        self._gate_seen = len(decisions)
+
     def _log_step(self) -> None:
         n_msgs = self.comm.messages_sent()
         for tg in self.targets:
@@ -397,7 +447,7 @@ class Simulation:
                     except np.linalg.LinAlgError:
                         pass
                 # metric error: failed robots excluded, no belief = guess the building centre
-                if r.failed:
+                if r.failed or r.id in self.spoofers:
                     err_eval = np.nan
                 elif b.valid:
                     err_eval = err
@@ -417,7 +467,8 @@ class Simulation:
                     "nees": nees, "cover_pred": cover_pred, "logscore": logscore,
                     "has_belief": b.valid,
                     "observed": r.last_observations.get(tg.id) is not None,
-                    "robot_failed": r.failed, "robot_mode": r.mode,
+                    "robot_failed": r.failed, "compromised": r.id in self.spoofers and self.t >= self.cfg.spoof_start,
+                    "robot_mode": r.mode,
                     "navigation_mode": self.followers[r.id].state.mode if self.cfg.independent_tracking else "explore",
                     "messages_sent_cum": n_msgs,
                     "exploration_coverage": self.patrols[r.id].memory.coverage_fraction,
@@ -449,6 +500,7 @@ class Simulation:
             return out
         out.update(accuracy_metrics(df, self.cfg.localised_threshold))
         out.update(consistency_metrics(df))
+        out.update(gating_metrics(self.gate_log))
         out.update(failure_impact_summary(df, ev, self.cfg.failure_window_before, self.cfg.failure_window_after))
         out.update(relocation_summary(df, ev, self.cfg.localised_threshold, self.cfg.relocation_window,
                                        carried=self.cfg.target_motion == "carried"))
@@ -474,6 +526,7 @@ class Simulation:
         out["n_relocations"] = int(sum(len(tg.history) for tg in self.targets))
         out["n_relocation_resets"] = n_ev("relocation_detected")
         out["n_absence_detections"] = n_ev("absence_detected")
+        out["n_neighbours_ignored"] = n_ev("neighbour_ignored")
         out["n_neighbour_resets"] = n_ev("neighbour_reset")          # reset adopted from a neighbour
         out["n_neighbour_absences"] = n_ev("neighbour_absence")      # cleared by a neighbour's empty check
         out["n_neighbour_truncations"] = n_ev("neighbour_absence_truncate")  # narrowed by one, not cleared

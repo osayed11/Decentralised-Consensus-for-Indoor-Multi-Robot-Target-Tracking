@@ -445,3 +445,79 @@ def test_mixture_calibration_is_zero_gap_when_hits_match_predictions():
     nees = np.where(rng.uniform(size=pred.size) < pred, 1.0, 50.0)
     out = mixture_calibration(pd.DataFrame({"nees": nees, "cover_pred": pred, "logscore": -1.0}))
     assert out["mix_ece"] < 0.02 and abs(out["mix_cov_obs"] - out["mix_cov_pred"]) < 0.01
+
+
+# ---- gating metrics and the compromised-robot extension ----------------------------------
+def test_gating_metrics_count_false_resets_and_missed_relocations():
+    import pandas as pd  # noqa: F401
+    from sim.metrics import gating_metrics
+    log = [
+        # belief right: one noisy sighting flagged as an outlier and reset, one accepted
+        dict(prior_error=0.2, prior_std=0.3, outlier=True, reset=True),
+        dict(prior_error=0.3, prior_std=0.3, outlier=False, reset=False),
+        # belief confidently wrong (target moved): one caught, one smoothed away
+        dict(prior_error=5.0, prior_std=0.3, outlier=True, reset=True),
+        dict(prior_error=5.0, prior_std=0.3, outlier=False, reset=False),
+        # belief wrong but unsure: not counted as a miss
+        dict(prior_error=5.0, prior_std=3.0, outlier=False, reset=False),
+    ]
+    out = gating_metrics(log)
+    assert out["gate_false_reset_rate"] == pytest.approx(0.5)
+    assert out["gate_missed_rate"] == pytest.approx(0.5)
+    assert out["gate_decisions"] == 5
+
+
+def test_a_spoofer_reports_a_fabricated_position_and_is_not_scored():
+    cfg = SimConfig.from_file("sim/configs/default.yaml").with_overrides(
+        strategy="independent", n_robots=3, n_spoofers=1, spoof_start=0.0, time_limit=20.0,
+        query_interval=None, query_times=[])
+    sim = Simulation(cfg, seed=1, env=ENV if False else None)
+    sim.run()
+    df = sim.step_dataframe()
+    assert df[df.robot_id == 2].error_eval.isna().all()             # the compromised robot is not scored
+    assert df[df.robot_id != 2].error_eval.notna().any()
+    fake = sim._fake[0]
+    spoofer_belief = df[(df.robot_id == 2) & (df.t > 5)][["belief_x", "belief_y"]].dropna().to_numpy()
+    assert np.linalg.norm(spoofer_belief.mean(axis=0) - fake) < 1.0   # it believes its own lie
+
+
+def _defence_setup(**kw):
+    net = Net(2, [(0, 1)], defence=True, **kw)
+    return net
+
+
+def test_defence_ignores_a_sighting_nobody_could_have_made_and_a_teleporting_target():
+    net = _defence_setup()
+    for _ in range(40):
+        net.step({0: [3.0, 3.0], 1: [3.0, 3.0]})
+    base = net.belief(1).mean.copy()
+    # robot 0 now claims the target is 20 m away (out of any sensor's reach from robot 1) at once
+    for _ in range(8):
+        net.step({0: [3.0 + 20.0, 3.0]})
+    assert np.linalg.norm(net.belief(1).mean - base) < 1.0
+    # and a claim within reach but impossibly far for the time since the last confirmation
+    net2 = _defence_setup()
+    for _ in range(40):
+        net2.step({0: [3.0, 3.0], 1: [3.0, 3.0]})
+    base2 = net2.belief(1).mean.copy()
+    for _ in range(8):
+        net2.step({0: [3.0 + 8.0, 3.0]})
+    assert np.linalg.norm(net2.belief(1).mean - base2) < 1.0
+    # without the defence the same claim drags the neighbour away
+    net3 = Net(2, [(0, 1)])
+    for _ in range(40):
+        net3.step({0: [3.0, 3.0], 1: [3.0, 3.0]})
+    for _ in range(8):
+        net3.step({0: [3.0 + 8.0, 3.0]})
+    assert np.linalg.norm(net3.belief(1).mean - base2) > 2.0
+
+
+def test_defence_accepts_a_genuine_relocation_after_a_long_rest():
+    net = _defence_setup()
+    for _ in range(20):
+        net.step({0: [3.0, 3.0]})
+    for _ in range(400):                      # 40 s of nobody seeing it: it could have gone anywhere
+        net.step({})
+    for _ in range(10):
+        net.step({0: [3.0 + 5.0, 3.0]})
+    assert np.linalg.norm(net.belief(1).mean - np.array([8.0, 3.0])) < 1.5
