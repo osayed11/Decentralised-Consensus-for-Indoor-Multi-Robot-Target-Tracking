@@ -138,13 +138,16 @@ def test_conflicting_measurements_can_reset_twice_in_one_batch():
     np.testing.assert_allclose(strategy._hub[0].mean, [0, 0])
 
 
-def test_dispatch_selector_still_uses_truth_not_uncertainty():
-    # Characterize the unresolved research placeholder; do not disguise it as
-    # an implemented uncertainty-aware algorithm.
+def test_dispatch_selector_uses_belief_routes_not_truth_or_uncertainty():
     from sim.dispatch import select_robot_for_dispatch
     robots = [Robot(0, np.array([8., 8.])), Robot(1, np.array([2., 2.]))]
     target = Target(0, np.array([9., 9.]))
-    robots[0].beliefs[0] = Belief(np.array([2., 2.]), np.eye(2) * 100)
-    robots[1].beliefs[0] = Belief(np.array([9., 9.]), np.eye(2) * .001)
+    robots[0].beliefs[0] = Belief(np.array([2., 2.]), np.eye(2) * .001)
+    robots[1].beliefs[0] = Belief(np.array([3., 3.]), np.eye(2) * 100)
     beliefs = {r.id: r.beliefs for r in robots}
-    assert select_robot_for_dispatch(robots, beliefs, target, Environment.from_size(12, 12)) == 0
+    env = Environment.from_size(12, 12)
+    assert select_robot_for_dispatch(robots, beliefs, target, env) == 1
+    target.position = robots[1].position.copy()
+    robots[0].beliefs[0].cov, robots[1].beliefs[0].cov = (
+        robots[1].beliefs[0].cov, robots[0].beliefs[0].cov)
+    assert select_robot_for_dispatch(robots, beliefs, target, env) == 1

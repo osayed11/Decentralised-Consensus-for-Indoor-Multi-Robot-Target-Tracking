@@ -1,0 +1,21 @@
+# Pipeline pilot, not final report evidence. Same seeds can be reused per strategy.
+name: nearest_route_independent_pilot_v1
+output_dir: results/dispatch
+strategy: independent
+n_robots: 3
+n_targets: 1
+independent_tracking: false
+use_line_of_sight: true
+target_motion: teleport
+relocation_dist: uniform
+relocation_min: 30.0
+relocation_max: 90.0
+query_times: [60.0]
+query_interval: null
+dispatch_replan_on_belief_change: false
+dispatch_success_radius: 1.0
+dispatch_timeout: 60.0
+time_limit: 121.0
+dt: 0.1
+n_trials: 3
+seed: 0

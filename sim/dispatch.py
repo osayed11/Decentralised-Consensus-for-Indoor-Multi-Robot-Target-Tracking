@@ -3,10 +3,9 @@
 Infrastructure (complete): ``Dispatcher`` -- pauses relocation, plans a path
 to the chosen robot's belief, drives it there, judges success/failure, logs.
 
-############################################################################
-#  RESEARCH TEAM CONTRIBUTION -- STUB ONLY: ``select_robot_for_dispatch``. #
-#  Placeholder: nearest alive robot by TRUE distance to the target.        #
-############################################################################
+The baseline selects the shortest feasible route to a robot's own estimate.
+Configurable confidence-constrained selection is in dispatch_selection.py.
+Ground truth is used only by the execution/scoring pipeline.
 """
 from __future__ import annotations
 
@@ -23,16 +22,57 @@ from .target import Target
 
 def select_robot_for_dispatch(robots: List[Robot], beliefs: Dict[int, Dict[int, Belief]],
                               target: Target, env: Environment) -> Optional[int]:
-    """TODO (research team): choose a robot using beliefs / confidence /
-    distance-to-belief etc.
+    """Choose the shortest route to a robot's own queried target estimate.
 
-    ``beliefs[robot_id][target_id]`` -> Belief.
-    Placeholder: nearest alive robot by true distance (cheats; for pipeline
-    testing only)."""
-    alive = [r for r in robots if not r.failed]
-    if not alive:
-        return None
-    return min(alive, key=lambda r: np.linalg.norm(r.position - target.position)).id
+    ``beliefs[robot_id][target_id]`` supplies the estimate; only ``target.id``
+    is read. The dispatcher supplies available robots (excluding busy ones).
+    Failed robots, unusable estimates and infeasible routes are skipped.
+    Covariance is deliberately unused by this nearest-route baseline.
+
+    Routes use the same planner as dispatch execution, including its snapping
+    of obstructed goals to nearby free space. Out-of-map estimates are rejected
+    before the planner can clip their coordinates. Empty routes count as zero
+    distance only when already within the robot's arrival tolerance, matching
+    ``Dispatcher.query_target``. Exact distance ties use the smaller robot ID.
+    Returns None if no candidate qualifies, without changing robot state.
+    """
+    best = None  # (planned route length, robot ID)
+    for robot in robots:
+        status, path = evaluate_dispatch_route(robot, beliefs.get(robot.id, {}).get(target.id), env)
+        if status != "eligible":
+            continue
+        key = (path_length([robot.position] + path), robot.id)
+        if best is None or key < best:
+            best = key
+    return best[1] if best is not None else None
+
+
+def evaluate_dispatch_route(robot: Robot, belief: Optional[Belief],
+                            env: Environment):
+    """Return (eligibility reason, route) for selection and query diagnostics.
+
+    No target truth, covariance, random draws or robot-state changes are used.
+    An empty eligible route represents arrival within waypoint tolerance.
+    """
+    if robot.failed:
+        return "robot_failed", []
+    if belief is None or not belief.valid:
+        return "no_belief", []
+    try:
+        goal = np.array(belief.mean, dtype=float, copy=True)
+        position = np.asarray(robot.position, dtype=float)
+    except (TypeError, ValueError):
+        return "invalid_position", []
+    if goal.shape != (2,) or position.shape != (2,):
+        return "invalid_position", []
+    if not np.all(np.isfinite(goal)) or not np.all(np.isfinite(position)):
+        return "invalid_position", []
+    if not env.in_bounds(goal) or not env.in_bounds(position):
+        return "out_of_map", []
+    path = plan_path(position, goal, env)
+    if not path and np.linalg.norm(position - goal) > robot.waypoint_tol:
+        return "no_path", []
+    return "eligible", path
 
 
 def _brake(robot: Robot, stop_dist: float = 0.35) -> None:
@@ -59,6 +99,14 @@ class DispatchResult:
     belief_error_at_dispatch: float = np.nan
     planned_path_length: float = np.nan
     distance_travelled: float = np.nan
+    launched: bool = False
+    policy: str = "nearest_route"
+    selection_reason: str = ""
+    confidence_at_dispatch: float = np.nan
+    confidence_threshold: float = np.nan
+    confidence_fallback: bool = False
+    final_robot_x: float = np.nan
+    final_robot_y: float = np.nan
 
     @property
     def duration(self) -> float:
@@ -98,6 +146,12 @@ class Dispatcher:
         busy = {ad.robot.id for ad in self.active.values()}
         available = [r for r in robots if not r.failed and r.id not in busy]
         rid = self.selector(available, beliefs, target, self.env)
+        decision = getattr(self.selector, "last_decision", None)
+        if decision is not None:
+            res.policy, res.selection_reason = decision.policy, decision.reason
+            res.confidence_at_dispatch = decision.confidence
+            res.confidence_threshold = decision.threshold
+            res.confidence_fallback = decision.fallback
         if rid is None:
             res.t_end, res.success, res.reason = t, False, "no_robot_available"
             self.results.append(res)
@@ -111,17 +165,18 @@ class Dispatcher:
             return res
 
         target.pause_relocation()
-        goal = np.asarray(belief.mean, dtype=float)
+        goal = np.array(belief.mean, dtype=float, copy=True)
         path = plan_path(robot.position, goal, self.env)
         res.robot_id = rid
         res.belief_error_at_dispatch = float(np.linalg.norm(goal - target.position))
-        res.planned_path_length = path_length([robot.position] + path) if path else np.nan
         if not path and np.linalg.norm(robot.position - goal) > robot.waypoint_tol:
             target.resume_relocation()
             res.t_end, res.success, res.reason = t, False, "no_path"
             self.results.append(res)
             return res
+        res.planned_path_length = path_length([robot.position] + path)
         robot.set_path(path)
+        res.launched = True
         robot.mode = "dispatch"
         self.active[target.id] = ActiveDispatch(res, robot, target, robot.distance_travelled, goal)
         self.results.append(res)
@@ -159,6 +214,7 @@ class Dispatcher:
     def _finish(self, ad: ActiveDispatch, t: float, success: bool, reason: str) -> None:
         res = ad.result
         res.t_end, res.success, res.reason = t, success, reason
+        res.final_robot_x, res.final_robot_y = map(float, ad.robot.position)
         res.distance_travelled = ad.robot.distance_travelled - ad.start_distance
         ad.robot.mode = "patrol" if not ad.robot.failed else "idle"
         _brake(ad.robot)

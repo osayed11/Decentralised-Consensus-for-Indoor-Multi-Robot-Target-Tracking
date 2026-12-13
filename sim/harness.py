@@ -12,6 +12,7 @@ import pandas as pd
 
 from .comms import COORDINATOR, CommunicationLayer
 from .dispatch import Dispatcher, DispatchResult
+from .dispatch_selection import DispatchSelectionPolicy
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
@@ -87,6 +88,10 @@ class SimConfig:
     first_query_at: float = 30.0
     dispatch_success_radius: float = 1.0
     dispatch_timeout: float = 120.0
+    dispatch_replan_on_belief_change: bool = True
+    dispatch_policy: str = "nearest_route"
+    dispatch_confidence_threshold: float = 0.9
+    dispatch_use_p_stay: bool = True
     # trial
     dt: float = 0.1
     time_limit: float = 300.0
@@ -104,6 +109,8 @@ class SimConfig:
         if unknown:
             raise ValueError(f"unknown config keys: {sorted(unknown)}")
         cfg = cls(**d)
+        DispatchSelectionPolicy(cfg.dispatch_policy, cfg.dispatch_success_radius,
+                                cfg.dispatch_confidence_threshold, cfg.dispatch_use_p_stay)
         if cfg.robot_detection_range < 2 * cfg.robot_radius + cfg.robot_safety_margin:
             if cfg.robot_avoidance:
                 raise ValueError("robot_detection_range must cover the safety clearance")
@@ -220,7 +227,11 @@ class Simulation:
         self.strategy = strategy if strategy is not None else make_strategy(cfg.strategy, **cfg.strategy_kwargs)
         self.strategy.reset(self.robots, self.rng)
         self.strategy.bind(self.env, cfg.use_line_of_sight)
-        self.dispatcher = Dispatcher(self.env, success_radius=cfg.dispatch_success_radius, timeout=cfg.dispatch_timeout)
+        self.dispatcher = Dispatcher(self.env, success_radius=cfg.dispatch_success_radius, timeout=cfg.dispatch_timeout,
+                                     replan_on_belief_change=cfg.dispatch_replan_on_belief_change,
+                                     selector=DispatchSelectionPolicy(cfg.dispatch_policy, cfg.dispatch_success_radius,
+                                                                      cfg.dispatch_confidence_threshold,
+                                                                      cfg.dispatch_use_p_stay))
 
         # query schedule
         self._pending_queries = sorted(cfg.query_times)

@@ -3,7 +3,8 @@
 2D simulation of N robots searching for and tracking K relocating targets in an
 indoor floor plan.  Built to the spec in `simulation-spec.md`.  The simulation
 infrastructure, independent estimation, centralized fusion and decentralized
-hybrid consensus are implemented. Belief-based dispatch selection remains unfinished.
+hybrid consensus are implemented. Dispatch supports a belief-only nearest-route
+baseline and a configurable confidence-constrained selection policy.
 
 ## What is complete vs. stubbed
 
@@ -20,7 +21,8 @@ hybrid consensus are implemented. Belief-based dispatch selection remains unfini
 | `sim/visualize.py` | complete | 2D view (robots, sensor circles, true target, beliefs + covariance ellipses, comm edges), animation / frame export, result plots |
 | `sim/strategies.py`, `sim/consensus.py` | complete | All three strategies run the shared estimator (`sim/estimator.py`); `independent`, `centralized` and `decentralized` (hybrid consensus, see below) are implemented. See `SHARED_COMPONENTS.md` |
 | `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `SHARED_COMPONENTS.md` |
-| **`sim/dispatch.py::select_robot_for_dispatch`** | **STUB** | Placeholder: nearest alive robot by *true* distance (cheats on purpose so the pipeline runs) |
+| **`sim/dispatch.py::select_robot_for_dispatch`** | **baseline implemented** | Shortest feasible planned route to each available robot's own estimate; no target truth or covariance in selection |
+| `sim/dispatch_selection.py` | implemented | Confidence-constrained nearest route, Gaussian-mixture endpoint bound and explicit nearest-route fallback |
 
 Everything marked `TODO (research team)` in the source is yours to replace.
 
@@ -31,7 +33,7 @@ Gate default: a relocation reset needs 3 outlier sightings in a row
 ## Install / run
 
 ```bash
-pip install numpy matplotlib networkx pandas pyyaml pytest   # pillow or ffmpeg for animation export
+pip install numpy matplotlib networkx pandas pyyaml pytest scipy jinja2   # pillow or ffmpeg for animation export
 pytest -q tests                                              # shared components
 python run_experiments.py --config sim/configs/default.yaml --trials 10
 python demo.py --duration 120                          # live animation (2x real time; --speed 1 for real time)
@@ -73,7 +75,7 @@ python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 3. `comm.build_graph(robots, t)`
 4. each robot senses; `strategy.update_belief(...)` and `strategy.detect_relocation(...)`; inbox is cleared
 5. `strategy.get_messages_to_send(...)` → `comm.send_message` / `comm.broadcast`; delivered messages land in `robot.inbox` for the next step
-6. scheduled queries → `Dispatcher.query_target` → `select_robot_for_dispatch` **(stub)**
+6. scheduled queries → `Dispatcher.query_target` → belief-only nearest-route selection
 7. active dispatches advance (success if within `dispatch_success_radius` of the true target; failure on arrival-without-target, timeout, or robot failure)
 8. idle robots patrol to random free goals via A*; all robots step kinematics
 9. log
@@ -86,6 +88,39 @@ python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 * `trials.csv` — one row per trial: `rmse_mean`, `frac_robots_localised`, `rmse_worst`, `rmse_best`, `time_all_localised`, `search_success_all`, `time_any_localised`, `messages_sent`, `bytes_sent`, `dispatch_success_rate`, `dispatch_time_mean`, …
 * `summary.csv` — mean / std / 95% CI / n per metric
 * `config.json`
+
+## Dispatch selection and evaluation
+
+`sim/dispatch.py` executes dispatches; `sim/dispatch_selection.py` provides
+nearest-route and confidence-constrained policies. The latter chooses the
+shortest eligible route meeting a model-based confidence threshold, with an
+explicit nearest-route fallback. Selection uses beliefs, not target truth.
+The default remains `dispatch_policy: nearest_route`.
+
+```bash
+# Full matched study (use a new directory after changing source/configuration):
+python run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
+python make_dispatch_figures.py --dir results/dispatch/study_reproduction
+
+# Optional small run using the same entry point:
+python run_dispatch_experiments.py --config sim/configs/dispatch_pilot.yaml --trials 3 --name dispatch_check
+```
+
+Methods, configuration, statistics and result-file definitions are documented in
+[docs/dispatch-evaluation.md](docs/dispatch-evaluation.md). Supporting experiment
+and analysis code stays in `sim/`; tests stay in `tests/`. Install SciPy and
+Jinja2 for statistics and LaTeX export. Exact package versions are archived with
+results rather than maintained in a separate root dependency file.
+
+A [results section with measured numbers](docs/dispatch-evaluation.md#results),
+one compact CSV and two selected figures under `results/paper/` are tracked so
+teammates can inspect the findings after cloning. Use `--paper-dir results/paper`
+with the figure command to regenerate that compact evidence set.
+
+Generated evidence belongs under `results/dispatch/` (Git-ignored). The completed
+`study_v2` contains raw records, figures, report notes, source archives and pinned
+dependencies; retain/archive these separately for submission. Existing run
+folders are protected from incompatible overwrites.
 
 ## Target motion (`sim/target.py`)
 
@@ -278,4 +313,5 @@ Key ones: `n_robots`, `n_targets`, `strategy`, `strategy_kwargs`, `max_speed`, `
   apply `packet_loss_prob` with `self.rng`, append a `MessageRecord` to `self.log`
   and push the payload into `receiver.inbox` on delivery.
 * **Dispatch selection** (`sim/dispatch.py`): `select_robot_for_dispatch(robots, beliefs, target, env)`
-  receives `beliefs[robot_id][target_id]`; it must not use `target.position` once the real version exists.
+  receives `beliefs[robot_id][target_id]`. The implemented nearest-route baseline
+  reads only `target.id`, uses the existing planner and never reads `target.position`.
