@@ -242,7 +242,7 @@ class Simulation:
         self.spoofers = set(range(cfg.n_robots - cfg.n_spoofers, cfg.n_robots)) if cfg.n_spoofers > 0 else set()
         self._fake: Dict[int, np.ndarray] = {}
         self.spoof_rng = np.random.default_rng([self.seed, 7919])
-        self.gate_log: List[dict] = []       # own-sighting gate decisions scored against the truth
+        self.gate_log: List[dict] = []       # local and coordinator gate decisions
         self._gate_seen = 0
         self.events: List[dict] = []
 
@@ -297,8 +297,6 @@ class Simulation:
                 for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
                     self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
 
-        self._score_gate_decisions()
-
         # 5. messaging (stub)
         for r in self.robots:
             if r.failed:
@@ -316,6 +314,9 @@ class Simulation:
             inbox, self.comm.coordinator_inbox = self.comm.coordinator_inbox, []
             for payload in self.strategy.coordinator_step(inbox, self.comm, self.robots, t):
                 self.comm.coordinator_broadcast(self.robots, payload)
+
+        # Score both local and coordinator decisions against this step's target positions.
+        self._score_gate_decisions()
 
         # 6. queries
         self._issue_queries(t)
