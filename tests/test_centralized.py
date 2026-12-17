@@ -27,6 +27,21 @@ def update(s, robot, observation, msgs, t):
     return b
 
 
+def test_gate_log_scores_local_and_server_decisions_before_target_moves_again():
+    cfg = SimConfig(strategy="centralized", n_robots=1, patrol=False,
+                    relocation_dist="none", sensor_range=100, sensor_noise_std=0)
+    sim = Simulation(cfg, seed=1)
+    for x in (3.0, 3.1, 3.4):
+        sim.targets[0].position = np.array([x, 4.0])
+        sim.step()
+
+    # The first sighting initialises both filters. The next two are gated.
+    for sender in (0, COORDINATOR):
+        rows = [row for row in sim.gate_log if row["robot_id"] == sender]
+        assert [row["t"] for row in rows] == pytest.approx([cfg.dt, 2 * cfg.dt])
+        assert rows[0]["prior_error"] == pytest.approx(0.1)
+
+
 def test_server_fuses_duplicates_once_and_preserves_time():
     s, robots, comm = setup_strategy(process_noise=0, model="static")
     msgs = [obs(0, [4, 4], 0), obs(2, [4.2, 4], 0)]

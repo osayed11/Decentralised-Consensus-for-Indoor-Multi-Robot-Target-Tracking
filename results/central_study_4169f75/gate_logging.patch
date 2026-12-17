@@ -1,0 +1,58 @@
+diff --git a/sim/harness.py b/sim/harness.py
+index f7b9d4e..1fc25ac 100644
+--- a/sim/harness.py
++++ b/sim/harness.py
+@@ -242,7 +242,7 @@ class Simulation:
+         self.spoofers = set(range(cfg.n_robots - cfg.n_spoofers, cfg.n_robots)) if cfg.n_spoofers > 0 else set()
+         self._fake: Dict[int, np.ndarray] = {}
+         self.spoof_rng = np.random.default_rng([self.seed, 7919])
+-        self.gate_log: List[dict] = []       # own-sighting gate decisions scored against the truth
++        self.gate_log: List[dict] = []       # local and coordinator gate decisions
+         self._gate_seen = 0
+         self.events: List[dict] = []
+ 
+@@ -297,8 +297,6 @@ class Simulation:
+                 for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
+                     self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
+ 
+-        self._score_gate_decisions()
+-
+         # 5. messaging (stub)
+         for r in self.robots:
+             if r.failed:
+@@ -317,6 +315,9 @@ class Simulation:
+             for payload in self.strategy.coordinator_step(inbox, self.comm, self.robots, t):
+                 self.comm.coordinator_broadcast(self.robots, payload)
+ 
++        # Score both local and coordinator decisions against this step's target positions.
++        self._score_gate_decisions()
++
+         # 6. queries
+         self._issue_queries(t)
+ 
+diff --git a/tests/test_centralized.py b/tests/test_centralized.py
+index 434cc66..1b70811 100644
+--- a/tests/test_centralized.py
++++ b/tests/test_centralized.py
+@@ -27,6 +27,21 @@ def update(s, robot, observation, msgs, t):
+     return b
+ 
+ 
++def test_gate_log_scores_local_and_server_decisions_before_target_moves_again():
++    cfg = SimConfig(strategy="centralized", n_robots=1, patrol=False,
++                    relocation_dist="none", sensor_range=100, sensor_noise_std=0)
++    sim = Simulation(cfg, seed=1)
++    for x in (3.0, 3.1, 3.4):
++        sim.targets[0].position = np.array([x, 4.0])
++        sim.step()
++
++    # The first sighting initialises both filters. The next two are gated.
++    for sender in (0, COORDINATOR):
++        rows = [row for row in sim.gate_log if row["robot_id"] == sender]
++        assert [row["t"] for row in rows] == pytest.approx([cfg.dt, 2 * cfg.dt])
++        assert rows[0]["prior_error"] == pytest.approx(0.1)
++
++
+ def test_server_fuses_duplicates_once_and_preserves_time():
+     s, robots, comm = setup_strategy(process_noise=0, model="static")
+     msgs = [obs(0, [4, 4], 0), obs(2, [4.2, 4], 0)]

@@ -12,6 +12,7 @@ import pandas as pd
 
 from .comms import COORDINATOR, CommunicationLayer
 from .dispatch import Dispatcher, DispatchResult
+from .dispatch_selection import DispatchSelectionPolicy
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
@@ -87,6 +88,10 @@ class SimConfig:
     first_query_at: float = 30.0
     dispatch_success_radius: float = 1.0
     dispatch_timeout: float = 120.0
+    dispatch_replan_on_belief_change: bool = True
+    dispatch_policy: str = "nearest_route"
+    dispatch_confidence_threshold: float = 0.9
+    dispatch_use_p_stay: bool = True
     # trial
     dt: float = 0.1
     time_limit: float = 300.0
@@ -104,6 +109,8 @@ class SimConfig:
         if unknown:
             raise ValueError(f"unknown config keys: {sorted(unknown)}")
         cfg = cls(**d)
+        DispatchSelectionPolicy(cfg.dispatch_policy, cfg.dispatch_success_radius,
+                                cfg.dispatch_confidence_threshold, cfg.dispatch_use_p_stay)
         if cfg.robot_detection_range < 2 * cfg.robot_radius + cfg.robot_safety_margin:
             if cfg.robot_avoidance:
                 raise ValueError("robot_detection_range must cover the safety clearance")
@@ -220,7 +227,11 @@ class Simulation:
         self.strategy = strategy if strategy is not None else make_strategy(cfg.strategy, **cfg.strategy_kwargs)
         self.strategy.reset(self.robots, self.rng)
         self.strategy.bind(self.env, cfg.use_line_of_sight)
-        self.dispatcher = Dispatcher(self.env, success_radius=cfg.dispatch_success_radius, timeout=cfg.dispatch_timeout)
+        self.dispatcher = Dispatcher(self.env, success_radius=cfg.dispatch_success_radius, timeout=cfg.dispatch_timeout,
+                                     replan_on_belief_change=cfg.dispatch_replan_on_belief_change,
+                                     selector=DispatchSelectionPolicy(cfg.dispatch_policy, cfg.dispatch_success_radius,
+                                                                      cfg.dispatch_confidence_threshold,
+                                                                      cfg.dispatch_use_p_stay))
 
         # query schedule
         self._pending_queries = sorted(cfg.query_times)
@@ -231,7 +242,7 @@ class Simulation:
         self.spoofers = set(range(cfg.n_robots - cfg.n_spoofers, cfg.n_robots)) if cfg.n_spoofers > 0 else set()
         self._fake: Dict[int, np.ndarray] = {}
         self.spoof_rng = np.random.default_rng([self.seed, 7919])
-        self.gate_log: List[dict] = []       # own-sighting gate decisions scored against the truth
+        self.gate_log: List[dict] = []       # local and coordinator gate decisions
         self._gate_seen = 0
         self.events: List[dict] = []
 
@@ -286,8 +297,6 @@ class Simulation:
                 for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
                     self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
 
-        self._score_gate_decisions()
-
         # 5. messaging (stub)
         for r in self.robots:
             if r.failed:
@@ -305,6 +314,9 @@ class Simulation:
             inbox, self.comm.coordinator_inbox = self.comm.coordinator_inbox, []
             for payload in self.strategy.coordinator_step(inbox, self.comm, self.robots, t):
                 self.comm.coordinator_broadcast(self.robots, payload)
+
+        # Score both local and coordinator decisions against this step's target positions.
+        self._score_gate_decisions()
 
         # 6. queries
         self._issue_queries(t)
