@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from sim.dispatch_experiments import experiment_manifest, run_dispatch_experiment
+from sim.dispatch_experiments import experiment_manifest, run_dispatch_experiment, selection_study_config
 from sim.harness import SimConfig
 
 
 def run_cell(job):
     labels, cfg_dict, destination, expected = job
-    cfg = SimConfig.from_dict(cfg_dict)
+    cfg = selection_study_config(SimConfig.from_dict(cfg_dict))
     folder = Path(destination) / cfg.name
     if folder.exists():
         manifest = json.loads((folder / "manifest.json").read_text())

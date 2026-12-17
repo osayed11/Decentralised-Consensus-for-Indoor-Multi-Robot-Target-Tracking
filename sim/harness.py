@@ -13,6 +13,8 @@ import pandas as pd
 from .comms import COORDINATOR, CommunicationLayer
 from .dispatch import Dispatcher, DispatchResult
 from .dispatch_selection import DispatchSelectionPolicy
+from .dispatch_allocation import auction_allocate, hungarian_allocate, resolve_mode
+from .dispatch_search import SEARCH_TYPES, SearchDispatcher, SearchOptions
 from .environment import Environment
 from .exploration import IndependentPatrol
 from .faults import FaultSchedule
@@ -92,6 +94,9 @@ class SimConfig:
     dispatch_policy: str = "nearest_route"
     dispatch_confidence_threshold: float = 0.9
     dispatch_use_p_stay: bool = True
+    dispatch_mode: str = "search"            # global | strategy | hungarian | central_greedy | auction (sim/dispatch_allocation.py)
+    dispatch_hop_limit: Optional[int] = None  # auction: hops the request is flooded (None = whole network)
+    search_options: Dict[str, Any] = field(default_factory=dict)   # dispatch_mode search: SearchOptions fields
     # trial
     dt: float = 0.1
     time_limit: float = 300.0
@@ -242,6 +247,18 @@ class Simulation:
         self.spoofers = set(range(cfg.n_robots - cfg.n_spoofers, cfg.n_robots)) if cfg.n_spoofers > 0 else set()
         self._fake: Dict[int, np.ndarray] = {}
         self.spoof_rng = np.random.default_rng([self.seed, 7919])
+        self._alloc_rng = np.random.default_rng([self.seed, 4231])
+        resolve_mode(cfg.dispatch_mode, "")                 # reject an unknown mode at construction
+        self.searching = (resolve_mode(cfg.dispatch_mode, self.strategy.name) == "search"
+                          and bool(cfg.query_times or cfg.query_interval))   # nothing to search for without queries
+        if self.searching:
+            model = getattr(self.strategy, "config", None)
+            self.dispatcher = SearchDispatcher(
+                self.env, success_radius=cfg.dispatch_success_radius, timeout=cfg.dispatch_timeout,
+                options=SearchOptions(**cfg.search_options),
+                mean_rest=getattr(model, "mean_rest", 0.5 * (cfg.relocation_min + cfg.relocation_max)),
+                use_line_of_sight=cfg.use_line_of_sight, rng=np.random.default_rng([self.seed, 5099]))
+            self.dispatcher.bind(self.robots, self.targets)
         self.gate_log: List[dict] = []       # local and coordinator gate decisions
         self._gate_seen = 0
         self.events: List[dict] = []
@@ -275,10 +292,10 @@ class Simulation:
                 self.events.append({"t": t, "event": "arrival", "target_id": tg.id,
                                     "x": tg.position[0], "y": tg.position[1]})
 
-        # 3. comm graph (stub)
+        # 3. comm graph
         self.comm.build_graph(self.robots, t)
 
-        # 4. sense + belief update (stub) + relocation detection (stub)
+        # 4. sense + belief update + relocation detection
         for r in self.robots:
             obs = r.sense(self.targets, self.env, self.robot_rngs[r.id], cfg.use_line_of_sight)
             if r.id in self.spoofers and t >= cfg.spoof_start:
@@ -287,6 +304,9 @@ class Simulation:
             r.inbox = []
             if r.failed:
                 continue
+            if self.searching:
+                search_msgs = [m for m in msgs if m.get("type") in SEARCH_TYPES]
+                msgs = [m for m in msgs if m.get("type") not in SEARCH_TYPES]
             for tg in self.targets:
                 b = self.strategy.update_belief(r, tg.id, obs[tg.id], msgs, t)
                 r.beliefs[tg.id] = b
@@ -296,8 +316,10 @@ class Simulation:
                     self.events.append({"t": t, "event": "absence_detected", "robot_id": r.id, "target_id": tg.id})
                 for name in self.strategy.extra_events(r, tg.id):   # e.g. neighbour_reset
                     self.events.append({"t": t, "event": name, "robot_id": r.id, "target_id": tg.id})
+            if self.searching:
+                self.dispatcher.on_sense(r, obs, search_msgs, t)
 
-        # 5. messaging (stub)
+        # 5. messaging
         for r in self.robots:
             if r.failed:
                 continue
@@ -308,6 +330,9 @@ class Simulation:
                     self.comm.send_to_coordinator(r, payload)
                 else:
                     self.comm.send_message(r, self.robots[receiver_id], payload)
+            if self.searching:
+                for payload in self.dispatcher.outbox(r, t):
+                    self.comm.broadcast(r, self.robots, payload)
 
         # 5b. off-board coordinator (centralised strategy only; no-op otherwise)
         if self.comm.coordinator_up:
@@ -391,10 +416,24 @@ class Simulation:
             self._next_periodic += self.cfg.query_interval
             due = True
         if due:
+            plan = self._allocate(self.targets)
             for tg in self.targets:
-                res = self.dispatcher.query_target(tg, self.robots, t)
+                res = self.dispatcher.query_target(tg, self.robots, t, assigned=plan.get(tg.id))
                 self.events.append({"t": t, "event": "query", "query_id": res.query_id, "target_id": tg.id,
                                     "robot_id": res.robot_id, "reason": res.reason})
+
+    def _allocate(self, targets) -> Dict[int, Any]:
+        """Assignments for the queries due now under the team's dispatch protocol
+        (empty for ``global``, where the dispatcher reads every belief directly)."""
+        mode = resolve_mode(self.cfg.dispatch_mode, self.strategy.name)
+        busy = {ad.robot.id for ad in self.dispatcher.active.values()}
+        if mode in ("hungarian", "central_greedy"):
+            return hungarian_allocate(targets, self.robots, busy, getattr(self.strategy, "_hub", {}),
+                                      self.comm.coordinator_up, self.env, greedy=mode == "central_greedy")
+        if mode == "auction":
+            return auction_allocate(targets, self.robots, busy, self.comm.graph, self.cfg.packet_loss_prob,
+                                    self.cfg.dispatch_hop_limit, self._alloc_rng, self.env)
+        return {}
 
     def _spoofed(self, r: Robot, obs: Dict[int, Optional[np.ndarray]]) -> Dict[int, Optional[np.ndarray]]:
         """A compromised robot reports every target at a fabricated position, a

@@ -186,7 +186,7 @@ def main() -> None:
         rows = []
         for cond in [c for c in adv.condition.unique() if c.startswith("spoof")]:
             clean = "clean_" + cond.split("_")[1]
-            for st in ("centralized", "decentralized", "decentralized_defence"):
+            for st in ("centralized", "decentralized_open", "decentralized"):
                 a = adv[(adv.condition == cond) & (adv.strategy == st)].set_index("seed").rmse_mean
                 b = adv[(adv.condition == clean) & (adv.strategy == st)].set_index("seed").rmse_mean
                 x = a - b

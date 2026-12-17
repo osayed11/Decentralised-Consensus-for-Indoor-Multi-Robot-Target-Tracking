@@ -183,7 +183,7 @@ def test_dispatcher_sends_available_robot_and_records_actual_success():
 
 @pytest.mark.parametrize("strategy", ["independent", "centralized", "decentralized"])
 def test_simulation_queries_run_with_each_coordination_strategy(strategy):
-    cfg = SimConfig(strategy=strategy, n_robots=2, sensor_range=30,
+    cfg = SimConfig(strategy=strategy, dispatch_mode="global", n_robots=2, sensor_range=30,
                     patrol=False, robot_avoidance=False, relocation_dist="none",
                     query_times=[0.2], time_limit=1)
     sim = Simulation(cfg, seed=5)

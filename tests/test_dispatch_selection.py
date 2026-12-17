@@ -181,7 +181,7 @@ def test_bad_policy_configuration_is_rejected(override):
 
 @pytest.mark.parametrize("strategy", ["independent", "centralized", "decentralized"])
 def test_simulator_uses_policy_and_records_decision_with_every_strategy(strategy):
-    cfg = SimConfig(strategy=strategy, dispatch_policy="confidence_constrained",
+    cfg = SimConfig(strategy=strategy, dispatch_mode="global", dispatch_policy="confidence_constrained",
                     n_robots=2, sensor_range=30, patrol=False, robot_avoidance=False,
                     relocation_dist="none", query_times=[0.2], time_limit=1,
                     dispatch_replan_on_belief_change=False)

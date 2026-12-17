@@ -10,11 +10,11 @@ Each timestep the simulation, for every alive robot, calls:
 
 All three strategies share the per-robot estimator in ``sim/estimator.py``
 (Kalman filter, innovation gating, belief reset) and the message formats in
-``sim/messages.py``.  What is still TODO is marked per class below.
+``sim/messages.py``.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -86,7 +86,7 @@ class CoordinationStrategy:
 # ---------------------------------------------------------------------------
 # Shared base: every strategy runs the same per-robot estimator (sim/estimator.py)
 # on its own observations.  The strategies differ only in what they send and how
-# they fuse what they receive -- the parts still marked TODO below.
+# they fuse what they receive.
 # ---------------------------------------------------------------------------
 class _SharedEstimatorBase(CoordinationStrategy):
     """Per-robot Kalman filter with innovation gating and belief reset.
@@ -112,6 +112,10 @@ class _SharedEstimatorBase(CoordinationStrategy):
         if not 0.0 <= absence_floor <= 1.0:
             raise ValueError("absence_floor must be in [0, 1]")
         self.absence_update, self.absence_keep, self.absence_floor = absence_update, absence_keep, absence_floor
+        unknown = sorted(set(model_kwargs) - {f.name for f in fields(EstimatorConfig)})
+        if unknown:
+            raise ValueError(f"strategy {self.name!r} has no option(s) {unknown}; check the spelling, or "
+                             f"whether the option belongs to another strategy (e.g. 'defence' is decentralized only)")
         self._area = 1.0
         self.config = EstimatorConfig(process_noise=process_noise,
                                       gate=gate if gate is not None else chi2_threshold(gate_prob),
@@ -374,7 +378,7 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
       trust_floor   0.01: priors trusted less than this are dropped
       share_velocity True: adopt the velocity / mode of a neighbour that saw
                     the target more recently than my own filter
-      defence       False: check each neighbour's own sightings against what I see
+      defence       True: check each neighbour's own sightings against what I see
                     and against how far the target could have moved, ignore the
                     ones that fail, and any neighbour caught ``strike_limit`` times in
                     ``strike_window`` s (a compromised robot faking a relocation);
@@ -386,7 +390,7 @@ class DecentralizedConsensusStrategy(_SharedEstimatorBase):
 
     def __init__(self, engine: str = "icf_ms", weighting: str = "soft", share_absence: bool = True,
                  absence_update: str = "truncate", trust_floor: float = 0.01,
-                 broadcast_period: float = 0.0, share_velocity: bool = True, advance_sightings: bool = True, defence: bool = False,
+                 broadcast_period: float = 0.0, share_velocity: bool = True, advance_sightings: bool = True, defence: bool = True,
                  strike_limit: int = 3, strike_window: float = 10.0, max_target_speed: float = 3.0, accuse_quorum: int = 2, **kwargs):
         if engine not in ENGINES:
             raise ValueError(f"unknown engine {engine!r}; expected one of {ENGINES}")

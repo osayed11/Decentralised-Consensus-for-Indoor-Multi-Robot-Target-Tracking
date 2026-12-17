@@ -63,6 +63,7 @@ class Net:
     """Robots on fixed positions with fixed links; messages arrive one step later."""
 
     def __init__(self, n, links, rng=0, **kw):
+        kw.setdefault("defence", False)                # these tests are about fusion; the defence has its own
         self.robots = [Robot(i, np.array([2.0 * i, 0.0])) for i in range(n)]
         self.s = DecentralizedConsensusStrategy(**kw)
         self.s.reset(self.robots, np.random.default_rng(rng))
@@ -504,7 +505,7 @@ def test_defence_ignores_a_sighting_nobody_could_have_made_and_a_teleporting_tar
         net2.step({0: [3.0 + 8.0, 3.0]})
     assert np.linalg.norm(net2.belief(1).mean - base2) < 1.0
     # without the defence the same claim drags the neighbour away
-    net3 = Net(2, [(0, 1)])
+    net3 = Net(2, [(0, 1)], defence=False)
     for _ in range(40):
         net3.step({0: [3.0, 3.0], 1: [3.0, 3.0]})
     for _ in range(8):
@@ -521,3 +522,12 @@ def test_defence_accepts_a_genuine_relocation_after_a_long_rest():
     for _ in range(10):
         net.step({0: [3.0 + 5.0, 3.0]})
     assert np.linalg.norm(net.belief(1).mean - np.array([8.0, 3.0])) < 1.5
+
+
+def test_defence_is_on_by_default_and_unknown_options_are_rejected():
+    assert DecentralizedConsensusStrategy().defence is True
+    assert DecentralizedConsensusStrategy(defence=False).defence is False
+    with pytest.raises(ValueError, match="defence"):
+        IndependentStrategy(defence=True)
+    with pytest.raises(ValueError, match="no option"):
+        DecentralizedConsensusStrategy(gate_probb=0.9)

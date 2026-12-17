@@ -11,7 +11,7 @@ import json
 import platform
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
@@ -100,7 +100,11 @@ def dispatch_outcomes(sim):
                    elapsed=(sim.t if censored else result.t_end) - result.t_start)
         if censored and result.target_id in active:
             dispatch = active[result.target_id]
-            row["distance_travelled"] = dispatch.robot.distance_travelled - dispatch.start_distance
+            robot = next(r for r in sim.robots if r.id == result.robot_id)
+            start = dispatch.start_distance          # scalar (single robot) or per-robot dict (search)
+            if isinstance(start, dict):
+                start = start.get(robot.id, robot.distance_travelled)
+            row["distance_travelled"] = robot.distance_travelled - start
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -165,8 +169,16 @@ def validate_dispatch_protocol(cfg):
         raise ValueError("leave a full dispatch timeout plus one step after the query")
 
 
+def selection_study_config(cfg):
+    """This study compares single-robot selection policies (``dispatch_policy``), so it always
+    runs single-robot dispatch; the simulator default (cooperative search) sends every robot
+    and has no selection to compare. Protocols are compared in run_dispatch_comparison.py."""
+    return cfg if cfg.dispatch_mode == "global" else replace(cfg, dispatch_mode="global")
+
+
 def run_dispatch_experiment(cfg, save_histories=True, verbose=True):
     """Write a new experiment directory; never overwrite an existing run."""
+    cfg = selection_study_config(cfg)
     validate_dispatch_protocol(cfg)
     root = Path(__file__).resolve().parents[1]
     seeds = range(cfg.seed, cfg.seed + cfg.n_trials)

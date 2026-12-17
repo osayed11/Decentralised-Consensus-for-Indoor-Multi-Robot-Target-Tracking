@@ -1,10 +1,9 @@
 """Multi-robot indoor target search & tracking simulation.
 
-Infrastructure modules (complete): environment, robot, target, planning,
-faults, dispatch (pipeline), harness, visualize.
-
-Research-team modules (STUBS ONLY, see README): strategies, comms, and the
-``select_robot_for_dispatch`` function in dispatch.
+Infrastructure: environment, robot, target, planning, faults, comms, harness,
+visualize.  Coordination: strategies (independent, centralized, decentralized
+hybrid consensus, KCF baseline), estimator, consensus.  Dispatch: pipeline,
+belief-only robot selection and its experiments.  See README.
 """
 from .environment import Environment
 from .robot import Robot

@@ -117,28 +117,28 @@ Full tables: `results/paper/tables.md`; figures: `results/paper/figures/`. RMSE 
 
 | Finding | Evidence |
 |---|---|
-| Sharing helps a lot | Independent is worse than decentralised in every scenario: +1.42 ± 0.23* (default, 50 seeds), up to +3.05 ± 0.51* with 10 robots. |
-| Centralised is better while the server is up | Default (50 seeds): centralised 3.19 against 3.64, diff -0.45 ± 0.17*. By range: 4 m -0.74 ± 0.29*, 6 m -0.42 ± 0.23*, 8 m -0.17 ± 0.09*, 10 m -0.13 ± 0.08*, 15 m -0.10 ± 0.12 (not significant). Two and three targets: -0.70 ± 0.34* and -0.32 ± 0.12*. Against the original clear rule the methods tie (+0.00 ± 0.25). |
-| Survives a server crash | Server crash at 100 s, 50 seeds: whole-run RMSE 3.64 against 4.68 for centralised (+1.04 ± 0.26*; 4.73, +1.09 ± 0.26* for the clear rule). After the crash 2.24 against 3.60: centralised falls to the independent level (3.69). With line-of-sight sensing: +1.00 ± 0.59*. Server outage (60 s, 20 seeds): no significant difference from centralised (-0.09 ± 0.19). Robot crashes (2 of 5 at 100 s): centralised stays better (-0.28 ± 0.27*). |
-| Packet loss | 0 to 60% loss leaves our RMSE between 3.31 and 3.47 (every robot rebroadcasts every step); centralised moves from 3.05 to 3.35, so the gap shrinks from -0.42 ± 0.23* to not significant from 10% loss onwards. |
-| Scales in accuracy, not in messages | RMSE falls from 3.47 (3 robots) to 2.28 (10 robots), against 3.05 and 2.16 for centralised (gap not significant at 10 robots). Messages per run at 10 robots: 188k against 34k (5.5x). |
-| Message rate can be cut | Sending estimates every 1 s (sightings still immediate) gives RMSE 3.44 against 3.47 with 2.4k messages per run instead of 10.9k, fewer than centralised (9.6k). A 2 s period is 3.63. |
-| Carried-target speed | Gap to centralised: 0.6 m/s -0.18 ± 0.22 (not significant); 1.2 m/s -0.42 ± 0.23*; 2.4 m/s -0.57 ± 0.26* (ours 4.08). Teleporting target: +0.27 ± 0.62 (not distinguishable); there the clear rule is 0.33 ± 0.13* better than ours. |
-| KCF baseline | A Kalman-consensus filter with the same communication is close: whole-run RMSE +0.16 ± 0.15* worse than ours at the default, not significant in most sweeps. Relocalisation after a move is similar (time until every robot is within 1 m: 25.0 s ours, 26.2 s KCF; found in all robots on 66% against 62% of moves). Its estimate is far worse calibrated: mean normalised error 152 against 16 (consistent: 2). |
-| Ablations (20 seeds, default scenario) | Neighbours' empty checks: removing them costs +0.30 (3.77 against 3.47). Replacing truncation by the clear rule: +0.46. Trust weights: +0.17 (no_trust 3.64). Velocity handling (section 12): +0.06 (3.53 with all three parts off), of which the velocity correlation is 0.02. Hard gate (3.39), literal ICF (3.43) and covariance intersection (3.58): no clear difference. |
-| Calibration | Median normalised error: independent 1.12, centralised 0.48, decentralised 1.21 (consistent: 1.39). Mean: 7.2, 4.1, 16.3 (consistent: 2). Share within the 95% bound: 83%, 95%, 77%. Read as a mixture (section 12) the decentralised estimate predicts 80% coverage and achieves 77%; its log-score is the best of all strategies (-1.78 against -2.16 centralised and -2.63 independent), but its binned calibration gap (0.15) is worse than centralised (0.07). |
+| Sharing helps a lot | Independent is worse than decentralised in every scenario: +1.44 ± 0.23* (default, 50 seeds), up to +3.04 ± 0.51* with 10 robots. |
+| Centralised is better while the server is up | Default (50 seeds): centralised 3.19 against 3.62, diff -0.43 ± 0.18*. By range: 4 m -0.73 ± 0.29*, 6 m -0.39 ± 0.21*, 8 m -0.09 ± 0.07*, 10 m -0.05 ± 0.06 and 15 m -0.05 ± 0.08 (not significant). Two and three targets: -0.68 ± 0.35* and -0.29 ± 0.13*. Against the original clear rule the methods tie (+0.02 ± 0.24). |
+| Survives a server crash | Server crash at 100 s, 50 seeds: whole-run RMSE 3.62 against 4.68 for centralised (+1.06 ± 0.26*; 4.73, +1.11 ± 0.25* for the clear rule). After the crash 2.24 against 3.60: centralised falls to the independent level (3.69). With line-of-sight sensing: +1.01 ± 0.59*. Server outage (60 s, 20 seeds): no significant difference from centralised over the whole run (-0.06 ± 0.18), but we are better during the outage (+0.47 ± 0.31*). Robot crashes (2 of 5 at 100 s): no significant difference (-0.22 ± 0.28; after the crashes -0.12 ± 0.24). |
+| Packet loss | 0 to 60% loss leaves our RMSE between 3.31 and 3.44 (every robot rebroadcasts every step); centralised moves from 3.05 to 3.35, so the gap shrinks from -0.39 ± 0.21* to not significant from 10% loss onwards. |
+| Scales in accuracy, not in messages | RMSE falls from 3.44 (3 robots) to 2.29 (10 robots), against 3.05 and 2.16 for centralised (gap not significant at 10 robots). Messages per run at 10 robots: 188k against 34k (5.5x). |
+| Message rate can be cut | Sending estimates every 1 s (sightings still immediate) gives RMSE 3.44, the same as every step, with 2.4k messages per run instead of 10.9k, fewer than centralised (9.6k). A 2 s period is 3.65. |
+| Carried-target speed | Gap to centralised: 0.6 m/s -0.16 ± 0.21 (not significant); 1.2 m/s -0.39 ± 0.21*; 2.4 m/s -0.71 ± 0.31* (ours 4.22). Teleporting target: +0.28 ± 0.61 (not distinguishable); there the clear rule is 0.29 ± 0.11* better than ours. |
+| KCF baseline | A Kalman-consensus filter with the same communication is close: whole-run RMSE +0.18 ± 0.15* worse than ours at the default, not significant in most sweeps. Relocalisation after a move is similar (time until every robot is within 1 m: 24.5 s ours, 26.2 s KCF; found in all robots on 67% against 62% of moves). Its estimate is far worse calibrated: mean normalised error 152 against 15 (consistent: 2). |
+| Ablations (20 seeds, default scenario) | Neighbours' empty checks: removing them costs +0.31 ± 0.25* (3.75 against 3.44). Replacing truncation by the clear rule: +0.50 ± 0.30*. Trust weights: +0.15 ± 0.24 (no_trust 3.59; not significant alone, +0.36 ± 0.26* together with the empty checks). Velocity handling (section 12): +0.10 ± 0.07* (3.54 with all three parts off), of which the velocity correlation is 0.07. Hard gate (3.41), literal ICF (3.47) and covariance intersection (3.43): no clear difference. Turning the defence off: +0.03 ± 0.05 (no cost to having it on). |
+| Calibration | Median normalised error: independent 1.12, centralised 0.48, decentralised 1.06 (consistent: 1.39). Mean: 7.2, 4.1, 15.3 (consistent: 2). Share within the 95% bound: 83%, 95%, 79%. Read as a mixture (section 12) the decentralised estimate predicts 80% coverage and achieves 79%; its log-score is the best of all strategies (-1.73 against -2.16 centralised and -2.63 independent), but its binned calibration gap (0.14) is worse than centralised (0.07). |
 
-**What the evidence supports.** The contribution is robustness, not accuracy: with the server up, a well-configured centralised filter is as good as or better (0.5 m at the default range), and we do not beat it anywhere except when the server fails (and at 8 m or longer range, with 10 or more robots or with a teleporting target the gap is small or not significant). Sharing, the trust weight and the empty-check rule each give measurable gains over independent search and over simpler variants, and the message cost can be cut by a factor of about 4 with no loss in accuracy. Not supported: a general accuracy advantage over centralised, or over KCF in whole-run RMSE.
+**What the evidence supports.** The contribution is robustness, not accuracy: with the server up, a well-configured centralised filter is as good as or better (0.4 m at the default range), and we do not beat it anywhere except when the server fails (and at 10 m or longer range, with 10 or more robots or with a teleporting target the gap is small or not significant). Sharing, the trust weight and the empty-check rule each give measurable gains over independent search and over simpler variants, and the message cost can be cut by a factor of about 4 with no loss in accuracy. Not supported: a general accuracy advantage over centralised, or over KCF in whole-run RMSE.
 
 ## 10. Implementation status
 
-All components are implemented and tested (`tests/test_consensus.py`, `tests/test_metrics.py`). Dispatch selection (which robot is sent to a requested target) remains a placeholder and is not part of this method.
+All components are implemented and tested (`tests/test_consensus.py`, `tests/test_metrics.py`). Answering a query (which robots go to a requested target) is described in section 14 (`sim/dispatch_search.py`, `sim/dispatch_allocation.py`, `sim/dispatch.py`).
 
 ## 11. Limitations
 
 - **Simplified world:** known map, perfect self-localisation, a sensor that never misses or reports false targets, and a uniformly random destination for the carried target.
 - **Model knowledge:** the estimator and the trust weight assume the mean rest and walk times are known.
-- **Trust:** the most recent sighting is taken as the reference, so a robot reporting a fabricated recent sighting misleads its neighbours (section 13: +3.7 m RMSE from one compromised robot; the `defence` option removes only 30 to 40% of the harm).
+- **Trust:** the most recent sighting is taken as the reference, so a robot reporting a fabricated recent sighting misleads its neighbours (section 13: +3.7 m RMSE from one compromised robot without the defence; the `defence` option, on by default, removes only 30 to 40% of the harm).
 - **Calibration:** the decentralised estimate is overconfident in the tail after unseen moves (see results).
 - **Communication:** decentralised sends more messages than the centralised method, and the cost grows with team size and range.
 
@@ -163,13 +163,13 @@ Decentralised, 20 seeds, gate probability swept from 0.5 to 0.9999, with `confir
 
 | gate probability | false resets, confirm 1 | false resets, confirm 3 | missed short moves, confirm 3 | RMSE (m), confirm 3 |
 |---|---|---|---|---|
-| 0.5 | 0.55 | 0.074 | 0.00 | 3.89 |
-| 0.9 | 0.135 | 0.006 | 0.009 | 3.79 |
-| 0.95 | 0.061 | 0.001 | 0.04 | 3.57 |
-| 0.99 | 0.011 | 0.000 | 0.50 | 3.47 |
-| 0.9999 | 0.000 | 0.000 | 0.50 | 3.46 |
+| 0.5 | 0.51 | 0.062 | 0.00 | 4.12 |
+| 0.9 | 0.121 | 0.004 | 0.00 | 3.59 |
+| 0.95 | 0.064 | 0.001 | 0.014 | 3.52 |
+| 0.99 | 0.011 | 0.000 | 0.17 | 3.44 |
+| 0.9999 | 0.000 | 0.000 | 0.50 | 3.47 |
 
-So there is a trade-off: loosening the gate gives false resets, tightening it makes short relocations vanish into the noise (50% missed from 0.99 upwards with `confirm` 3). Requiring three outliers in a row removes almost all false resets at every gate setting, at the price of a slower response to a genuine move; RMSE is best at a tight gate (0.99 to 0.999), so the default (0.99, confirm 3) is a reasonable point. No large relocation (3 m or more) was missed at any setting.
+So there is a trade-off: loosening the gate gives false resets, tightening it makes short relocations vanish into the noise (17% missed at 0.99 and 50% from 0.999 upwards with `confirm` 3). Requiring three outliers in a row removes almost all false resets at every gate setting, at the price of a slower response to a genuine move; RMSE is best at a tight gate (0.99 to 0.999), so the default (0.99, confirm 3) is a reasonable point. No large relocation (3 m or more) was missed at any setting.
 
 ### Adversarial robot (the proposal's possible extension)
 
@@ -181,12 +181,12 @@ So there is a trade-off: loosening the gate gives false resets, tightening it ma
 |---|---|---|---|
 | independent, 4 robots | 5.25 | 5.24 | none |
 | centralised, 4 robots | 2.68 | 2.72 | +0.04 ± 0.32 |
-| decentralised, 4 robots | 3.33 | 7.05 | +3.72 ± 0.80* |
-| decentralised, 6 robots | 2.56 | 7.16 | +4.61 ± 0.73* |
+| decentralised without the defence, 4 robots | 3.33 | 7.05 | +3.72 ± 0.80* |
+| decentralised without the defence, 6 robots | 2.56 | 7.16 | +4.61 ± 0.73* |
 
 A single compromised robot makes the decentralised method worse than not communicating at all. The reason is the design rule that the newest sighting is the reference: a robot that reports a fresh sighting every step is always the newest. The centralised server is not fooled because one global estimate, kept current by every honest robot, is what each claim is tested against. An oracle that simply ignores the compromised robot recovers the clean error (3.72 against 3.68 over 16 seeds), so all of the harm comes through its messages.
 
-**The defence** (`defence: true`, default off). Each robot checks every neighbour's *own* sighting (a forwarded estimate is not held against the sender, since an honest relay may be passing on a lie):
+**The defence** (`defence: true`, the default; `defence: false` gives the undefended rows above). Each robot checks every neighbour's *own* sighting (a forwarded estimate is not held against the sender, since an honest relay may be passing on a lie):
 1. it is further from me than anyone within communication range could sense (comm range plus sensor range);
 2. it is far from my own sighting at the same time (there is one target), or lies where I could see and saw nothing;
 3. it is further from my estimate than the target could have travelled since the estimate was last confirmed (`max_target_speed`).
@@ -201,6 +201,45 @@ A message that fails is ignored at once; a neighbour caught three times in 10 s,
 The defence costs nothing without an attack (3.24 against 3.33 with 4 robots, 2.66 against 2.56 with 6) and removes 30 to 40% of the harm. It is not enough: the harm is still +2.7 m.
 
 **Why it stops there.** A robot that has not seen the target for a while has nothing to check a claim against: the target may genuinely have moved, so a distant claim is neither provably false nor impossible. Only robots that look at the target, or at the fabricated spot, can catch the liar, and they catch it only after they get there. A fix needs a different kind of evidence (for example signed sightings, which this simulation does not model) or more redundancy than three or four robots offer. The defence also assumes the target moves continuously; it would reject a genuine teleport seen by a single robot while the others have recent estimates. Not modelled: a compromised robot that lies about being a witness, or that accuses honest robots in concert with others.
+
+## 14. Answering a query: cooperative search
+
+A query asks the team to bring a robot to a named target (within the success radius) before a timeout. `dispatch_mode` selects how the team answers:
+
+| mode | who decides | what happens |
+|---|---|---|
+| `search` (default) | every robot, on local information | cooperative search, below |
+| `strategy` | per strategy | centralised runs `hungarian`, decentralised runs `search`, independent runs `global` |
+| `hungarian` | the server | optimal assignment of free robots to queried targets on the server's estimates (`scipy.optimize.linear_sum_assignment`); nothing is sent while the server is down |
+| `central_greedy` | the server | as `hungarian`, nearest pair first |
+| `auction` | the robots | contract net: the call for bids floods within `dispatch_hop_limit` hops, each hop losing packets at the configured rate; the best route among the bids received wins |
+| `global` | an oracle | the original dispatcher: one robot chosen by `dispatch_policy` on its own belief, sent to the belief mean |
+
+**The method** (`sim/dispatch_search.py`). Single-robot dispatch sends one robot to where the team believes the target is, and fails whenever that belief is wrong, typically after an unseen move. The search method instead turns the consensus belief into a search over the whole team:
+
+1. **Join.** The query reaches one robot and floods through the network; every free robot that hears it joins.
+2. **Where to look.** Each robot builds a weight map over 0.5 m cells. The weight is the consensus Gaussian, weighted by `p_stay`, plus a uniform "moved elsewhere" term weighted by `1 - p_stay` that grows with the time since the last sighting (the move hazard). Cells seen empty after the last sighting get zero weight.
+3. **Shared empty map.** Each robot keeps, for each queried target, the last time it saw each cell empty, and the robots exchange these maps. Merging takes the element-wise maximum, which is commutative, idempotent and order-free (a state-based CRDT), so lost, late or repeated messages never corrupt it.
+4. **Choosing a goal.** A robot picks the reachable cell that maximises the weight visible from it (line of sight) divided by the travel time. It broadcasts its goal as a claim; a cell claimed by a closer robot is dropped from its own map. It never returns to a goal it has already tried.
+5. **Hand-off.** The first robot to see the target becomes the chaser and broadcasts `search_found`; the others return to patrol. Success means the chaser reaches the success radius of the true target.
+
+No robot needs the server, a global view or a fixed network: a robot with no neighbours still searches on its own map (the `solo` ablation).
+
+**Evaluation** (`run_dispatch_comparison.py`, 40 paired seeds, 4 robots, one query at 100 s, 60 s timeout; `results/dispatch_comparison/`). Success rate:
+
+| condition | global | auction | hungarian | search | search, solo |
+|---|---|---|---|---|---|
+| default | 0.53 | 0.50 | 0.55 | 0.95 | 0.63 |
+| 30% packet loss | 0.53 | 0.48 | 0.53 | 0.88 | 0.68 |
+| 4 m comm range | 0.53 | 0.43 | 0.55 | 0.93 | 0.65 |
+| server crash at 50 s | 0.53 | 0.50 | 0.00 | 0.95 | 0.63 |
+| frequent moves (15 to 45 s) | 0.35 | 0.30 | 0.38 | 0.95 | 0.55 |
+
+Search beats every single-robot protocol in every condition (+0.35 to +0.65, all significant) and beats its own solo version by +0.20 to +0.40 (all significant), so the cooperation itself, not only the search, carries the gain. Sharing empty maps and claiming goals each add about +0.15 in the default condition; under 30% loss neither is significant on its own, and at 4 m range the maps are not either. Hungarian assignment is the best single-robot protocol while the server is up and fails every query once it is down.
+
+**Costs.** A successful search takes longer than a successful single-robot dispatch (12 to 17 s against about 6 s), because it is mostly succeeding on the queries single-robot dispatch fails, and it uses every free robot during the search. It sends about 500 kB more per query over the 65 s after the query.
+
+**Limitations.** The auction's outcome is computed directly rather than through the message layer. Several simultaneous queries are supported but untested at scale, and helpers stop patrolling while they search. If the chaser fails after the hand-off nobody takes over. Cells count as seen when their centre is in line of sight.
 
 ## References
 

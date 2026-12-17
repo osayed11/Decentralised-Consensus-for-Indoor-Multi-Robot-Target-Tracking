@@ -64,9 +64,11 @@ So the velocity correlation does most of the work. Full rerun, 50 seeds (calibra
 
 Ablation, 20 seeds, default scenario: RMSE 3.47 with all three changes, 3.49 with only the velocity correlation off, 3.53 with all three off. In a 16-seed check at 2.4 m/s the mean NEES fell from 32 to 15.
 
+Current code (the `defence` option on by default, rerun on the same seeds): median NEES 1.06, mean 15.3, 79% within the 95% bound, default RMSE 3.62, gap to centralised at 2.4 m/s 0.71 m; ablation RMSE 3.44 with all three changes, 3.51 with only the velocity correlation off, 3.54 with all three off.
+
 ## 5. What remains
 
-- The median is now consistent, but the mean (16.3) and the 95% share (77%) are not.
+- The median is now consistent, but the mean (15.3 in the current code) and the 95% share (79%) are not.
 - **The remaining tail is not a bug.** The target rests for about 60 s on average, the estimate becomes tight, then it is carried away unseen. The truth is a mixture ("still here" or "far away"), and a single Gaussian covariance cannot express it: it either stays tight and is badly wrong on the rare move, or is wide enough for the rare move and underconfident the rest of the time. Neighbours' empty checks and sightings correct it once someone looks, but not before.
 - The centralised filter is still better with the server up (0.45 ± 0.17 m at the default), and the gap at 1.2 and 2.4 m/s is still significant.
 

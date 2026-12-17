@@ -19,10 +19,10 @@ python demo.py --strategy decentralized --duration 60   # comm edges + message c
 | Message formats | `sim/messages.py` | **done**: `belief` and `observation` payloads + helpers |
 | Shared estimator | `sim/estimator.py` | **done**: Kalman filter, innovation gating, belief reset, gating log |
 | Strategies use it | `sim/strategies.py` | **done** for the shared part; `independent` is complete |
-| Decentralized consensus update | `sim/strategies.py` | **TODO**: messages are already broadcast every step, but not yet fused |
+| Decentralized consensus update | `sim/strategies.py` | **done**: hybrid consensus (see `docs/hybrid-consensus-method.md`) |
 | Centralized fusion at the hub | `sim/strategies.py` | **implemented**: raw observations to the off-board coordinator, fused beliefs returned via infrastructure links |
-| Gating metrics (false resets / missed relocations) | harness | **TODO** (being built in parallel); the data it needs is logged, see 5.3 |
-| Dispatch selection | `sim/dispatch.py` | unchanged (still the true-distance stub) |
+| Gating metrics (false resets / missed relocations) | harness | **done**: `gating_metrics` in `sim/metrics.py`, scored against the truth in the harness |
+| Dispatch selection | `sim/dispatch.py` | **done**: belief-only nearest-route selection and confidence-constrained policy (`sim/dispatch_selection.py`) |
 | Independent exploration and tracking (separate development branch) | `sim/exploration.py`, `sim/tracking.py`, `sim/harness.py` | **implemented in independent MVP**, not automatically merged into `shared-comms-estimator`; see §10 |
 | Shared local robot collision avoidance (separate development branch) | `sim/safety.py`, `sim/robot.py`, `sim/harness.py` | **implemented in independent MVP**; integration across strategies should be confirmed after merging; see §10 |
 
@@ -275,7 +275,7 @@ seed: 0
 output_dir: results
 ```
 
-`query_interval: null` intentionally disables the separate dispatch mechanism: `sim/dispatch.py` still contains a ground-truth-based selection placeholder. `use_line_of_sight: true` is set **in this example**, while older configs may still default to `false`; match it in comparisons.
+`query_interval: null` intentionally disables the separate dispatch mechanism: `sim/dispatch.py` selects robots from beliefs only. `use_line_of_sight: true` is set **in this example**, while older configs may still default to `false`; match it in comparisons.
 
 ### 10.6 Run and inspect the independent MVP
 
@@ -323,7 +323,7 @@ The demo labels robot navigation modes and hides **unused radio graph lines** un
 - **Use identical sensing, A*, motion, safety and exploration/tracking policies across all three strategies** when comparing information sharing. The MVP follower currently applies to the independent method only; do not interpret results as an information-sharing comparison until the common navigation layer is integrated across strategies.
 - **Paired trial world versus behaviour:** matched seeds and dedicated RNG streams help preserve exogenous relocation/sensing randomness, but robots may physically take different routes after one strategy receives new information. That is an intended behavioural effect, not necessarily a broken pairing.
 - **Metrics caveat:** existing `error_eval` substitutes the building centre when a robot has no belief. Report estimates conditional on `has_belief` separately from whole-team penalty metrics, and distinguish first *physical detection* from all-robot localisation accuracy.
-- **Still open:** decentralised consensus fusion; false-reset/missed-relocation metrics; removing the true-distance dispatch stub; coverage-aware goal selection; formal deadlock-free multi-robot traffic management. The latter two are optional improvements, not requirements for the minimal independent baseline.
+- **Still open:** coverage-aware goal selection; formal deadlock-free multi-robot traffic management. The latter two are optional improvements, not requirements for the minimal independent baseline.
 
 ### 10.9 Additional development notes
 

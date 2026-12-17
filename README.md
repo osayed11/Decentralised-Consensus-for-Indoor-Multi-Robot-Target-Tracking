@@ -6,7 +6,7 @@ infrastructure, independent estimation, centralized fusion and decentralized
 hybrid consensus are implemented. Dispatch supports a belief-only nearest-route
 baseline and a configurable confidence-constrained selection policy.
 
-## What is complete vs. stubbed
+## Module status
 
 | Module | Status | Contents |
 |---|---|---|
@@ -23,8 +23,6 @@ baseline and a configurable confidence-constrained selection policy.
 | `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `SHARED_COMPONENTS.md` |
 | **`sim/dispatch.py::select_robot_for_dispatch`** | **baseline implemented** | Shortest feasible planned route to each available robot's own estimate; no target truth or covariance in selection |
 | `sim/dispatch_selection.py` | implemented | Confidence-constrained nearest route, Gaussian-mixture endpoint bound and explicit nearest-route fallback |
-
-Everything marked `TODO (research team)` in the source is yours to replace.
 
 Gate default: a relocation reset needs 3 outlier sightings in a row
 (`strategy_kwargs: {confirm: 3}`); one far sighting is withheld, not fused.
@@ -233,7 +231,7 @@ Options (`strategy_kwargs`), for the ablations:
 | `broadcast_period` | `0` | seconds between estimate broadcasts (0 = every step); fresh sightings are always sent at once |
 | `share_velocity` / `advance_sightings` | `true` | adopt the velocity of a neighbour that saw the target more recently; carry a neighbour's one-step-old sighting forward by the velocity |
 | `keep_velocity_correlation` (estimator) | `true` | after an outside position correction keep the velocity's correlation with position, so velocity is still learnt |
-| `defence` | `false` | check each neighbour's own sightings (out of reach of anyone within comm range, contradicting my own sighting or a spot I can see to be empty, or too far from my estimate to have been travelled since it was last confirmed) and ignore the ones that fail; a neighbour caught `strike_limit` (3) times in `strike_window` (10 s), or accused by `accuse_quorum` (2) others, is ignored altogether; `max_target_speed` (3 m/s) bounds the travel |
+| `defence` | `true` | check each neighbour's own sightings (out of reach of anyone within comm range, contradicting my own sighting or a spot I can see to be empty, or too far from my estimate to have been travelled since it was last confirmed) and ignore the ones that fail; a neighbour caught `strike_limit` (3) times in `strike_window` (10 s), or accused by `accuse_quorum` (2) others, is ignored altogether; `max_target_speed` (3 m/s) bounds the travel |
 
 The centralised strategy accepts the same empty-check rule
 (`strategy_kwargs: {absence_update: truncate}`; default `clear`, the original
@@ -294,6 +292,26 @@ plot_degradation(pd.read_csv("results/faults/sweep_packet_loss_prob.csv"), "rmse
 plt.show()
 ```
 
+### Who answers a query (`dispatch_mode`)
+
+The policies above run inside a dispatcher that reads every robot's belief
+instantly (`dispatch_mode: global`, the default), which no real team could do
+without a coordinator that never fails and links that never drop. The other
+modes model how the team is organised and pay for it:
+
+| mode | organisation | how a robot is chosen |
+|---|---|---|
+| `global` | none (upper bound) | the policy above over every robot's belief |
+| `hungarian` | centralised | the server assigns all queries due together by optimal assignment on route length to its fused belief; nothing is dispatched while it is down |
+| `central_greedy` | centralised | the same server, serving queries one by one, nearest free robot each |
+| `auction` | decentralised | contract-net: a random entry robot floods a call for bids (`dispatch_hop_limit`, each hop losing messages with `packet_loss_prob`); the lowest route to the bidder's own belief wins. The outcome is computed directly rather than through the message layer |
+| `search` | decentralised | query-time cooperative search (`sim/dispatch_search.py`): the query floods through the network, every robot reached searches using the consensus belief, `p_stay` and a shared map of where each target has been seen absent (merged by element-wise max), avoiding goals claimed by closer neighbours; the first robot to see the target is dispatched to it. `search_options` sets `helpers`, `share_maps`, `claims` and the periods (`SearchOptions`) |
+| `strategy` | matches the tracker | `hungarian` for centralised, `search` for decentralised, `global` otherwise |
+
+`python3 run_dispatch_comparison.py --seeds 40` compares them on the same seeds
+(with search ablations and loss, range, server-crash and frequent-move
+conditions) and writes `results/dispatch_comparison/report.md`.
+
 ## Config keys
 
 See `SimConfig` in `sim/harness.py`; every field can be set from YAML/JSON.
@@ -301,7 +319,7 @@ Key ones: `n_robots`, `n_targets`, `strategy`, `strategy_kwargs`, `max_speed`, `
 `comm_range`, `sensor_noise_std`, `use_line_of_sight`, `kinematics`, `robot_failure_prob`, `robot_downtime`, `keep_belief_on_recovery`, `coordinator_failure_prob`, `coordinator_failure_time`, `coordinator_downtime`,
 (`holonomic` | `diffdrive`), `relocation_dist/min/max/mean`, `packet_loss_prob`,
 `robot_failures` (`{robot_id: t}`), `query_times` / `query_interval`,
-`dispatch_success_radius`, `dispatch_timeout`, `dt`, `time_limit`, `n_trials`, `seed`.
+`dispatch_success_radius`, `dispatch_timeout`, `dispatch_mode`, `dispatch_hop_limit`, `search_options`, `n_spoofers`, `dt`, `time_limit`, `n_trials`, `seed`.
 
 ## Implementing the research logic
 

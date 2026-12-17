@@ -48,6 +48,7 @@ VARIANTS = {
     "centralized_clear": ("centralized", {}),                         # the original rule
     "kcf": ("kcf", {}),
     "full": ("decentralized", {}),
+    "no_defence": ("decentralized", {"defence": False}),
     "no_trust": ("decentralized", {"weighting": "none"}),
     "hard_gate": ("decentralized", {"weighting": "hard"}),
     "literal_icf": ("decentralized", {"engine": "icf"}),

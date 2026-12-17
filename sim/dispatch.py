@@ -105,6 +105,7 @@ class DispatchResult:
     confidence_at_dispatch: float = np.nan
     confidence_threshold: float = np.nan
     confidence_fallback: bool = False
+    n_bidders: int = 0
     final_robot_x: float = np.nan
     final_robot_y: float = np.nan
 
@@ -133,7 +134,8 @@ class Dispatcher:
     active: Dict[int, ActiveDispatch] = field(default_factory=dict)  # target_id -> dispatch
     _next_query_id: int = 0
 
-    def query_target(self, target: Target, robots: List[Robot], t: float) -> DispatchResult:
+    def query_target(self, target: Target, robots: List[Robot], t: float,
+                     assigned=None) -> DispatchResult:
         """Simulates "user asks where the item is"."""
         qid = self._next_query_id
         self._next_query_id += 1
@@ -142,22 +144,28 @@ class Dispatcher:
             res.t_end, res.success, res.reason = t, False, "already_dispatching"
             self.results.append(res)
             return res
-        beliefs = {r.id: r.beliefs for r in robots}
-        busy = {ad.robot.id for ad in self.active.values()}
-        available = [r for r in robots if not r.failed and r.id not in busy]
-        rid = self.selector(available, beliefs, target, self.env)
-        decision = getattr(self.selector, "last_decision", None)
-        if decision is not None:
-            res.policy, res.selection_reason = decision.policy, decision.reason
-            res.confidence_at_dispatch = decision.confidence
-            res.confidence_threshold = decision.threshold
-            res.confidence_fallback = decision.fallback
+        if assigned is not None:           # allocated by the team's own protocol (sim/dispatch_allocation.py)
+            rid, assigned_belief, why, res.n_bidders = assigned
+            res.policy = res.selection_reason = why
+        else:
+            assigned_belief = None
+            beliefs = {r.id: r.beliefs for r in robots}
+            busy = {ad.robot.id for ad in self.active.values()}
+            available = [r for r in robots if not r.failed and r.id not in busy]
+            rid = self.selector(available, beliefs, target, self.env)
+            decision = getattr(self.selector, "last_decision", None)
+            if decision is not None:
+                res.policy, res.selection_reason = decision.policy, decision.reason
+                res.confidence_at_dispatch = decision.confidence
+                res.confidence_threshold = decision.threshold
+                res.confidence_fallback = decision.fallback
         if rid is None:
-            res.t_end, res.success, res.reason = t, False, "no_robot_available"
+            res.t_end, res.success = t, False
+            res.reason = res.selection_reason if assigned is not None and why == "coordinator_down" else "no_robot_available"
             self.results.append(res)
             return res
         robot = next(r for r in robots if r.id == rid)
-        belief = robot.beliefs.get(target.id, Belief())
+        belief = assigned_belief if assigned_belief is not None else robot.beliefs.get(target.id, Belief())
         if not belief.valid:
             res.robot_id = rid
             res.t_end, res.success, res.reason = t, False, "no_belief"
