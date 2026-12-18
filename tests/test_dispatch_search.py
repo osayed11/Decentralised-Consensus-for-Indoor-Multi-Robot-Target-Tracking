@@ -70,3 +70,52 @@ def test_search_finds_a_target_that_ordinary_dispatch_misses():
 def test_solo_ablation_keeps_the_search_to_the_entry_robot():
     res = _sim("search", helpers=False, share_maps=False, claims=False)
     assert res.n_bidders == 1
+
+
+def _crash_chaser_sim(seed, **opts):
+    """Crash the search's chaser 2 s after it first sees the target."""
+    cfg = SimConfig.from_file("sim/configs/dispatch_pilot.yaml").with_overrides(
+        strategy="decentralized", n_robots=4, query_times=[100.0], time_limit=165.0, seed=seed,
+        search_options=opts)
+    sim = Simulation(cfg)
+    state = {}
+
+    def crash(sim):
+        s = next(iter(sim.dispatcher.searches.values()), None)
+        if s is None or s.chaser is None or "done" in state:
+            return
+        t0 = state.setdefault(s.chaser, sim.t)
+        if sim.t - t0 >= 2.0:
+            sim.dispatcher._robots[s.chaser].fail(sim.t)
+            state["done"] = s.chaser
+    sim.run(callback=crash)
+    return sim, state["done"], sim.dispatcher.results[0]
+
+
+def test_search_resumes_when_the_chaser_crashes():
+    sim, dead, res = _crash_chaser_sim(0)
+    assert res.success and res.reason == "reached_target"
+    assert res.selection_reason == "refound_after_chaser_failure" and res.robot_id != dead
+    assert sim.dispatcher.searches[res.query_id].handoffs == 1
+    # without the heartbeat take-over the same crash loses the query
+    _, _, res = _crash_chaser_sim(0, found_ttl=1e9)
+    assert not res.success
+
+
+def test_simultaneous_queries_split_the_team_and_a_repeat_query_is_refused():
+    cfg = SimConfig.from_file("sim/configs/dispatch_pilot.yaml").with_overrides(
+        strategy="decentralized", n_robots=4, n_targets=2, query_times=[100.0, 104.0],
+        time_limit=170.0, seed=0)
+    sim = Simulation(cfg)
+    overlap = []
+
+    def check(sim):
+        d = sim.dispatcher
+        members = [{i for i, j in d._joined.items() if j[0] == q} for q in d.searches]
+        overlap.append(sum(map(len, members)) != len(set().union(*members)) if members else False)
+    sim.run(callback=check)
+    first = [r for r in sim.dispatcher.results if r.t_start == 100.0]
+    repeat = [r for r in sim.dispatcher.results if r.t_start == 104.0]
+    assert len(first) == 2 and all(r.success for r in first)
+    assert {r.reason for r in repeat} == {"already_dispatching"}
+    assert not any(overlap)                       # no robot is in two searches at once

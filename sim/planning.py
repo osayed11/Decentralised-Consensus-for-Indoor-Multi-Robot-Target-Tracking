@@ -72,29 +72,41 @@ def astar_grid(grid: np.ndarray, start: Tuple[int, int], goal: Tuple[int, int]) 
     return None
 
 
-def _simplify(env: Environment, pts: List[np.ndarray]) -> List[np.ndarray]:
+def _simplify(env: Environment, pts: List[np.ndarray], grid: Optional[np.ndarray] = None) -> List[np.ndarray]:
     """Greedy string-pulling: skip intermediate waypoints with clear LOS on
-    the inflated grid."""
+    the inflated grid (or ``grid`` when planning around extra obstacles)."""
     if len(pts) <= 2:
         return pts
     out = [pts[0]]
     i = 0
     while i < len(pts) - 1:
         j = len(pts) - 1
-        while j > i + 1 and not env.line_of_sight(pts[i], pts[j], inflated=True):
+        while j > i + 1 and not env.line_of_sight(pts[i], pts[j], inflated=True, grid=grid):
             j -= 1
         out.append(pts[j])
         i = j
     return out
 
 
-def plan_path(start: Point, goal: Point, env: Environment, simplify: bool = True) -> List[np.ndarray]:
+def plan_path(start: Point, goal: Point, env: Environment, simplify: bool = True,
+              avoid: Optional[List[Point]] = None, avoid_radius: float = 0.0) -> List[np.ndarray]:
     """Plan a collision-free path from ``start`` to ``goal`` (world metres).
 
     Returns a list of waypoints (excluding ``start``, ending at ``goal`` or the
     nearest free cell to it).  Returns an empty list if no path exists.
+    ``avoid``: extra circular obstacles of ``avoid_radius`` (e.g. crashed robots).
     """
     grid = env.inflated
+    if avoid:
+        grid = grid.copy()
+        rows, cols = np.indices(grid.shape)
+        xs, ys = (cols + 0.5) * env.resolution, (rows + 0.5) * env.resolution
+        for p in avoid:
+            # a robot already inside the margin may move sideways or away, never closer
+            inside = float(np.hypot(start[0] - p[0], start[1] - p[1]))
+            reach = min(avoid_radius, inside - 1e-9) if inside < avoid_radius else avoid_radius
+            dist2 = (xs - p[0]) ** 2 + (ys - p[1]) ** 2
+            grid |= dist2 < reach ** 2 if inside < avoid_radius else dist2 <= reach ** 2
     s = _nearest_free_cell(grid, env.world_to_grid(start))
     gl = _nearest_free_cell(grid, env.world_to_grid(goal))
     if s is None or gl is None:
@@ -104,7 +116,7 @@ def plan_path(start: Point, goal: Point, env: Environment, simplify: bool = True
         return []
     pts = [np.asarray(start, dtype=float)] + [env.grid_to_world(c) for c in cells[1:]]
     goal_arr = np.asarray(goal, dtype=float)
-    if env.is_free(goal) and env.line_of_sight(pts[-1], goal_arr, inflated=True):
+    if env.is_free(goal) and env.line_of_sight(pts[-1], goal_arr, inflated=True, grid=grid if avoid else None):
         if len(pts) > 1:
             pts[-1] = goal_arr
         else:
@@ -112,7 +124,7 @@ def plan_path(start: Point, goal: Point, env: Environment, simplify: bool = True
     elif len(pts) == 1:
         pts.append(env.grid_to_world(cells[-1]))
     if simplify:
-        pts = _simplify(env, pts)
+        pts = _simplify(env, pts, grid if avoid else None)
     return pts[1:]
 
 

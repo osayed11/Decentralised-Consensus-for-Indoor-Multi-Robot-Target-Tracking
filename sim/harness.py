@@ -198,7 +198,8 @@ class Simulation:
                                      max_speed=cfg.max_speed, max_accel=cfg.max_accel,
                                      sensor_range=cfg.sensor_range,
                                      comm_range=cfg.comm_range, sensor_noise_std=cfg.sensor_noise_std,
-                                     kinematics=cfg.kinematics))
+                                     kinematics=cfg.kinematics,
+                                     crash_clearance=2 * cfg.robot_radius + cfg.robot_safety_margin))
 
         self.robot_rngs = {r.id: np.random.default_rng([self.seed, 2, r.id]) for r in self.robots}
         self.patrols = {
@@ -248,6 +249,7 @@ class Simulation:
         self._fake: Dict[int, np.ndarray] = {}
         self.spoof_rng = np.random.default_rng([self.seed, 7919])
         self._alloc_rng = np.random.default_rng([self.seed, 4231])
+        self._stall: Dict[int, float] = {}
         resolve_mode(cfg.dispatch_mode, "")                 # reject an unknown mode at construction
         self.searching = (resolve_mode(cfg.dispatch_mode, self.strategy.name) == "search"
                           and bool(cfg.query_times or cfg.query_interval))   # nothing to search for without queries
@@ -380,9 +382,15 @@ class Simulation:
                 nearby = [other.position.copy() for other in self.robots
                           if other.id != r.id and
                           np.linalg.norm(other.position - r.position) <= cfg.robot_detection_range]
+            before = r.position.copy()
             r.step(dt, self.env, local_robot_positions=nearby,
                    robot_clearance=(2 * cfg.robot_radius + cfg.robot_safety_margin)
                    if cfg.robot_avoidance else 0.0)
+            if cfg.robot_avoidance:
+                for o in self.robots:     # local proximity sensing: remember crashed robots nearby
+                    if o.failed and np.linalg.norm(o.position - r.position) <= cfg.robot_detection_range:
+                        r.known_crashed[o.id] = o.position.copy()
+                self._route_around_crashed(r, before, dt)
             patrol.observe_if_due(r, t + dt, cfg.exploration_observe_interval,
                                   cfg.use_line_of_sight)
 
@@ -426,6 +434,8 @@ class Simulation:
         """Assignments for the queries due now under the team's dispatch protocol
         (empty for ``global``, where the dispatcher reads every belief directly)."""
         mode = resolve_mode(self.cfg.dispatch_mode, self.strategy.name)
+        if mode not in ("hungarian", "central_greedy", "auction"):
+            return {}
         busy = {ad.robot.id for ad in self.dispatcher.active.values()}
         if mode in ("hungarian", "central_greedy"):
             return hungarian_allocate(targets, self.robots, busy, getattr(self.strategy, "_hub", {}),
@@ -434,6 +444,25 @@ class Simulation:
             return auction_allocate(targets, self.robots, busy, self.comm.graph, self.cfg.packet_loss_prob,
                                     self.cfg.dispatch_hop_limit, self._alloc_rng, self.env)
         return {}
+
+    def _route_around_crashed(self, r: Robot, before: np.ndarray, dt: float) -> None:
+        """A crashed robot never moves out of the way, so the safety stop would hold a robot
+        behind it for ever. After ``STALL_REPLAN`` s stopped with a crashed robot within its
+        proximity range, the robot replans its current path treating crashed robots as
+        obstacles (keeps waiting if there is no way round). Live robots are not replanned
+        around: they move on."""
+        stalled = r.has_path and np.linalg.norm(r.position - before) < 1e-6
+        self._stall[r.id] = self._stall.get(r.id, 0.0) + dt if stalled else 0.0
+        if self._stall[r.id] < self.STALL_REPLAN:
+            return
+        self._stall[r.id] = 0.0
+        if not r.known_crashed:
+            return
+        path = r.plan_to(r.path[-1], self.env)
+        if path:
+            r.set_path(path)
+
+    STALL_REPLAN = 2.0      # s
 
     def _spoofed(self, r: Robot, obs: Dict[int, Optional[np.ndarray]]) -> Dict[int, Optional[np.ndarray]]:
         """A compromised robot reports every target at a fabricated position, a

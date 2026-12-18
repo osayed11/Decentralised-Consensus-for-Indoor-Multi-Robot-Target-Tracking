@@ -185,13 +185,15 @@ class Environment:
             return p
         raise RuntimeError("Could not find a free position")
 
-    def line_of_sight(self, a: Point, b: Point, inflated: bool = False) -> bool:
+    def line_of_sight(self, a: Point, b: Point, inflated: bool = False,
+                      grid: Optional[np.ndarray] = None) -> bool:
         """Supercover raycast (Amanatides-Woo grid traversal): visits *every*
         cell the segment a->b passes through, so a continuous mover that
         follows the segment never enters an occupied cell.  Uses the raw grid
         by default (sensor model add-on) or the inflated grid when
         ``inflated=True`` (robot-body clearance checks)."""
-        grid = self.inflated if inflated else self.grid
+        if grid is None:
+            grid = self.inflated if inflated else self.grid
         res = self.resolution
         x0, y0 = float(a[0]) / res, float(a[1]) / res
         x1, y1 = float(b[0]) / res, float(b[1]) / res

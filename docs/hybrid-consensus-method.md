@@ -119,7 +119,7 @@ Full tables: `results/paper/tables.md`; figures: `results/paper/figures/`. RMSE 
 |---|---|
 | Sharing helps a lot | Independent is worse than decentralised in every scenario: +1.44 ± 0.23* (default, 50 seeds), up to +3.04 ± 0.51* with 10 robots. |
 | Centralised is better while the server is up | Default (50 seeds): centralised 3.19 against 3.62, diff -0.43 ± 0.18*. By range: 4 m -0.73 ± 0.29*, 6 m -0.39 ± 0.21*, 8 m -0.09 ± 0.07*, 10 m -0.05 ± 0.06 and 15 m -0.05 ± 0.08 (not significant). Two and three targets: -0.68 ± 0.35* and -0.29 ± 0.13*. Against the original clear rule the methods tie (+0.02 ± 0.24). |
-| Survives a server crash | Server crash at 100 s, 50 seeds: whole-run RMSE 3.62 against 4.68 for centralised (+1.06 ± 0.26*; 4.73, +1.11 ± 0.25* for the clear rule). After the crash 2.24 against 3.60: centralised falls to the independent level (3.69). With line-of-sight sensing: +1.01 ± 0.59*. Server outage (60 s, 20 seeds): no significant difference from centralised over the whole run (-0.06 ± 0.18), but we are better during the outage (+0.47 ± 0.31*). Robot crashes (2 of 5 at 100 s): no significant difference (-0.22 ± 0.28; after the crashes -0.12 ± 0.24). |
+| Survives a server crash | Server crash at 100 s, 50 seeds: whole-run RMSE 3.62 against 4.68 for centralised (+1.06 ± 0.26*; 4.73, +1.11 ± 0.25* for the clear rule). After the crash 2.24 against 3.60: centralised falls to the independent level (3.69). With line-of-sight sensing: +1.01 ± 0.59*. Server outage (60 s, 20 seeds): no significant difference from centralised over the whole run (-0.06 ± 0.18), but we are better during the outage (+0.47 ± 0.31*). Robot crashes (2 of 5 at 100 s): centralised stays better (-0.46 ± 0.26*; after the crashes -0.33 ± 0.16*). |
 | Packet loss | 0 to 60% loss leaves our RMSE between 3.31 and 3.44 (every robot rebroadcasts every step); centralised moves from 3.05 to 3.35, so the gap shrinks from -0.39 ± 0.21* to not significant from 10% loss onwards. |
 | Scales in accuracy, not in messages | RMSE falls from 3.44 (3 robots) to 2.29 (10 robots), against 3.05 and 2.16 for centralised (gap not significant at 10 robots). Messages per run at 10 robots: 188k against 34k (5.5x). |
 | Message rate can be cut | Sending estimates every 1 s (sightings still immediate) gives RMSE 3.44, the same as every step, with 2.4k messages per run instead of 10.9k, fewer than centralised (9.6k). A 2 s period is 3.65. |
@@ -221,7 +221,9 @@ A query asks the team to bring a robot to a named target (within the success rad
 2. **Where to look.** Each robot builds a weight map over 0.5 m cells. The weight is the consensus Gaussian, weighted by `p_stay`, plus a uniform "moved elsewhere" term weighted by `1 - p_stay` that grows with the time since the last sighting (the move hazard). Cells seen empty after the last sighting get zero weight.
 3. **Shared empty map.** Each robot keeps, for each queried target, the last time it saw each cell empty, and the robots exchange these maps. Merging takes the element-wise maximum, which is commutative, idempotent and order-free (a state-based CRDT), so lost, late or repeated messages never corrupt it.
 4. **Choosing a goal.** A robot picks the reachable cell that maximises the weight visible from it (line of sight) divided by the travel time. It broadcasts its goal as a claim; a cell claimed by a closer robot is dropped from its own map. It never returns to a goal it has already tried.
-5. **Hand-off.** The first robot to see the target becomes the chaser and broadcasts `search_found`; the others return to patrol. Success means the chaser reaches the success radius of the true target.
+5. **Hand-off.** The first robot to see the target becomes the chaser and broadcasts `search_found` with a heartbeat time; the others relay the newest heartbeat they have heard and return to patrol. Success means the chaser reaches the success radius of the true target.
+6. **Take-over.** A robot that has not heard the chaser's heartbeat for `found_ttl` (3 s) assumes the chaser is gone and resumes the search; its re-flooded query brings the others back, and the shared empty maps are kept, so the search starts where it left off. The next robot to see the target becomes the chaser. A robot that is merely out of range of the chaser also resumes; it drops out again as soon as it hears a fresh heartbeat.
+7. **Several queries.** A free robot that hears more than one open query joins the one with the fewest searchers it has heard, so simultaneous queries share the team. A robot is in at most one search.
 
 No robot needs the server, a global view or a fixed network: a robot with no neighbours still searches on its own map (the `solo` ablation).
 
@@ -234,12 +236,17 @@ No robot needs the server, a global view or a fixed network: a robot with no nei
 | 4 m comm range | 0.53 | 0.43 | 0.55 | 0.93 | 0.65 |
 | server crash at 50 s | 0.53 | 0.50 | 0.00 | 0.95 | 0.63 |
 | frequent moves (15 to 45 s) | 0.35 | 0.30 | 0.38 | 0.95 | 0.55 |
+| responsible robot crashes 2 s after taking the query on | 0.13 | 0.10 | 0.13 | 0.80 | 0.55 |
 
-Search beats every single-robot protocol in every condition (+0.35 to +0.65, all significant) and beats its own solo version by +0.20 to +0.40 (all significant), so the cooperation itself, not only the search, carries the gain. Sharing empty maps and claiming goals each add about +0.15 in the default condition; under 30% loss neither is significant on its own, and at 4 m range the maps are not either. Hungarian assignment is the best single-robot protocol while the server is up and fails every query once it is down.
+Search beats every single-robot protocol in every condition (+0.35 to +0.70, all significant) and beats its own solo version by +0.20 to +0.40 (all significant), so the cooperation itself, not only the search, carries the gain. Sharing empty maps and claiming goals each add about +0.15 in the default condition; under 30% loss neither is significant on its own, and at 4 m range the maps are not either. Hungarian assignment is the best single-robot protocol while the server is up and fails every query once it is down.
+
+**Take-over.** In the crash condition the robot carrying the query (the dispatched robot, or the search's chaser once it has seen the target) crashes 2 s after taking it on. Single-robot protocols lose the query unless the robot was already within reach (0.10 to 0.13). Search with take-over succeeds on 0.80 against 0.25 without it (+0.55 ± 0.16*). Without a crash the take-over never fires: the results with and without it are identical in the other five conditions.
 
 **Costs.** A successful search takes longer than a successful single-robot dispatch (12 to 17 s against about 6 s), because it is mostly succeeding on the queries single-robot dispatch fails, and it uses every free robot during the search. It sends about 500 kB more per query over the 65 s after the query.
 
-**Limitations.** The auction's outcome is computed directly rather than through the message layer. Several simultaneous queries are supported but untested at scale, and helpers stop patrolling while they search. If the chaser fails after the hand-off nobody takes over. Cells count as seen when their centre is in line of sight.
+**Crashed robots as obstacles.** A crashed robot stays where it stopped. Every robot remembers the crashed robots it has sensed with its proximity sensor and plans around them; a robot held by the safety stop for 2 s next to one replans its route. Without this, a robot behind a crashed one in a corridor waited for ever. It applies to every strategy and dispatch mode, and changes nothing in runs without robot crashes.
+
+**Limitations.** The auction's outcome is computed directly rather than through the message layer. Helpers stop patrolling while they search. Cells count as seen when their centre is in line of sight.
 
 ## References
 

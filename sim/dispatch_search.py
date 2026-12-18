@@ -40,7 +40,6 @@ from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 
 from .dispatch import Dispatcher, DispatchResult, _brake
-from .planning import plan_path
 from .robot import Belief, Robot
 from .target import Target
 
@@ -59,6 +58,7 @@ class SearchOptions:
     replan_period: float = 3.0        # s between goal re-selections
     claim_ttl: float = 5.0            # s a neighbour's claim is respected
     travel_offset: float = 2.0        # s added to travel time in the goal score
+    found_ttl: float = 3.0            # s without the chaser's heartbeat before others resume the search
 
 
 @dataclass
@@ -72,6 +72,7 @@ class _Search:
     found_at: Optional[np.ndarray] = None
     participants: set = field(default_factory=set)
     start_distance: Dict[int, float] = field(default_factory=dict)
+    handoffs: int = 0                 # times the chaser failed and the search resumed
 
 
 @dataclass
@@ -109,7 +110,8 @@ class SearchDispatcher(Dispatcher):
         self._within_view = csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
         self._cleared = {(r.id, tg.id): np.full(n, -np.inf) for r in robots for tg in targets}
         self._joined: Dict[int, Tuple[int, int, float]] = {}       # robot -> (query, target, t_query)
-        self._found: Dict[int, set] = {}                          # robot -> queries it knows are found
+        # robot -> query -> (newest chaser heartbeat heard, target id, query time)
+        self._found: Dict[int, Dict[int, Tuple[float, int, float]]] = {}
         self._claims: Dict[int, Dict[int, Tuple[np.ndarray, float, float]]] = {}   # robot -> sender -> claim
         self._goal: Dict[int, Tuple[np.ndarray, float]] = {}
         self._tried: Dict[int, set] = {}                          # robot -> goal cells already tried
@@ -165,6 +167,7 @@ class SearchDispatcher(Dispatcher):
     # ---- per robot, after sensing ---------------------------------------------
     def on_sense(self, robot: Robot, obs: Dict[int, Optional[np.ndarray]], msgs: List[dict], t: float) -> None:
         o = self.options
+        calls: Dict[int, Tuple[set, dict]] = {}          # query -> (senders heard, message)
         for m in msgs:
             kind = m.get("type")
             if kind == MAP and o.share_maps:
@@ -173,15 +176,25 @@ class SearchDispatcher(Dispatcher):
             elif kind == CLAIM and o.claims:
                 self._claims.setdefault(robot.id, {})[m["sender"]] = (np.asarray(m["goal"]), m["dist"], m["t_sent"])
             elif kind == FOUND:
-                self._found.setdefault(robot.id, set()).add(m["query_id"])
-                if self._joined.get(robot.id, (None,))[0] == m["query_id"]:
-                    s = self.searches.get(m["query_id"])
+                qid = m["query_id"]
+                known = self._found.setdefault(robot.id, {})
+                if qid not in known or m["t_alive"] > known[qid][0]:
+                    known[qid] = (m["t_alive"], m["target_id"], m["t_query"])
+                if self._joined.get(robot.id, (None,))[0] == qid and t - m["t_alive"] <= o.found_ttl:
+                    s = self.searches.get(qid)
                     if s is None or s.chaser != robot.id:
                         self._leave(robot)
             elif kind == QUERY and o.helpers and robot.id not in self._joined:
                 s = self.searches.get(m["query_id"])
                 if s is not None and s.result.success is None and m["query_id"] not in self._found.get(robot.id, ()):
-                    self._join(robot, m["query_id"], m["target_id"], m["t_query"])
+                    calls.setdefault(m["query_id"], (set(), m))[0].add(m["sender"])
+        if calls and robot.id not in self._joined:
+            # several open queries: help the one with the fewest searchers heard, so that
+            # simultaneous queries share the team instead of all helpers piling onto one
+            qid = min(calls, key=lambda q: (len(calls[q][0]), q))
+            m = calls[qid][1]
+            self._join(robot, qid, m["target_id"], m["t_query"])
+        self._resume_if_chaser_silent(robot, t)
         if t - self._last_clear.get(robot.id, -np.inf) >= o.clear_period - 1e-9:
             self._last_clear[robot.id] = t
             self._clear(robot, obs, t)
@@ -195,11 +208,28 @@ class SearchDispatcher(Dispatcher):
             if s.chaser is None:
                 s.chaser = robot.id
                 s.result.robot_id = robot.id
-                s.result.selection_reason = "found_by_entry" if robot.id == s.entry else "found_by_helper"
-                self._found.setdefault(robot.id, set()).add(qid)
+                s.result.selection_reason = ("refound_after_chaser_failure" if s.handoffs else
+                                             "found_by_entry" if robot.id == s.entry else "found_by_helper")
+                self._found.setdefault(robot.id, {})[qid] = (t, tid, s.t_query)
             if s.found_at is None or np.linalg.norm(z - s.found_at) > robot.waypoint_tol:
                 s.found_at = np.asarray(z, float)
-                robot.set_path(plan_path(robot.position, s.found_at, self.env))
+                robot.set_path(robot.plan_to(s.found_at, self.env))
+
+    def _resume_if_chaser_silent(self, robot: Robot, t: float) -> None:
+        """A robot that knows a query was found but has not heard the chaser's heartbeat for
+        found_ttl assumes the chaser is gone, forgets the find and searches again; its
+        re-flooded query brings the others back. Uses only what this robot has heard."""
+        known = self._found.get(robot.id)
+        if not known:
+            return
+        for qid, (t_alive, tid, t_query) in list(known.items()):
+            s = self.searches.get(qid)
+            if s is None or s.result.success is not None or s.chaser == robot.id:
+                continue
+            if t - t_alive > self.options.found_ttl:
+                del known[qid]
+                if robot.id not in self._joined:
+                    self._join(robot, qid, tid, t_query)
 
     def _clear(self, robot: Robot, obs, t: float) -> None:
         idx = self._tree.query_ball_point(robot.position, self._view)
@@ -218,10 +248,14 @@ class SearchDispatcher(Dispatcher):
     # ---- per robot, messages ---------------------------------------------------
     def outbox(self, robot: Robot, t: float) -> List[dict]:
         out = []
-        for qid in self._found.get(robot.id, ()):
+        for qid, (t_alive, tid, t_query) in self._found.get(robot.id, {}).items():
             s = self.searches.get(qid)
             if s is not None and s.result.success is None:
-                out.append({"type": FOUND, "sender": robot.id, "query_id": qid, "t_sent": t})
+                if s.chaser == robot.id:             # the chaser's own heartbeat
+                    t_alive = t
+                    self._found[robot.id][qid] = (t, tid, t_query)
+                out.append({"type": FOUND, "sender": robot.id, "query_id": qid, "target_id": tid,
+                            "t_query": t_query, "t_alive": t_alive, "t_sent": t})
         j = self._joined.get(robot.id)
         if j is None:
             return out
@@ -283,7 +317,7 @@ class SearchDispatcher(Dispatcher):
             if score[i] <= 0:
                 return None
             tried.add(int(i))                   # never the same goal twice: guarantees progress
-            path = plan_path(robot.position, self._centres[i], self.env)
+            path = robot.plan_to(self._centres[i], self.env)
             if path:
                 robot.set_path(path)
                 self._goal[robot.id] = (self._centres[i].copy(), t)
@@ -305,8 +339,13 @@ class SearchDispatcher(Dispatcher):
             elif t - res.t_start > self.timeout:
                 self._end(s, t, False, "timeout")
             elif chaser is not None and chaser.failed:
-                self._end(s, t, False, "robot_failed")
-            elif not any(not r.failed for r in members) and chaser is None:
+                # the others notice only through the missing heartbeat (_resume_if_chaser_silent)
+                self._joined.pop(chaser.id, None)
+                self._goal.pop(chaser.id, None)
+                s.chaser, s.found_at, chaser = None, None, None
+                s.handoffs += 1
+            elif chaser is None and not any(not r.failed for r in members) and \
+                    not any(qid in self._found.get(r.id, {}) for r in robots if not r.failed):
                 self._end(s, t, False, "robot_failed")
             if res.success is not None:
                 finished.append(res)
@@ -319,7 +358,7 @@ class SearchDispatcher(Dispatcher):
                     self._choose_goal(r, s.target.id, s.t_query, t)
             if chaser is not None and not chaser.has_path and s.found_at is not None and \
                     np.linalg.norm(chaser.position - s.found_at) > chaser.waypoint_tol:
-                chaser.set_path(plan_path(chaser.position, s.found_at, self.env))
+                chaser.set_path(chaser.plan_to(s.found_at, self.env))
         return finished
 
     def _end(self, s: _Search, t: float, success: bool, reason: str) -> None:
@@ -335,6 +374,6 @@ class SearchDispatcher(Dispatcher):
             if self._joined.get(i, (None,))[0] == s.query_id:
                 self._leave(self._robots[i])
         for known in self._found.values():
-            known.discard(s.query_id)
+            known.pop(s.query_id, None)
         s.target.resume_relocation()
         self.active.pop(s.target.id, None)

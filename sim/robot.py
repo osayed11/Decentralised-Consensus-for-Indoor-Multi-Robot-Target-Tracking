@@ -64,6 +64,18 @@ class Robot:
     last_observations: Dict[int, Optional[np.ndarray]] = field(default_factory=dict)
     inbox: List[dict] = field(default_factory=list)
     mode: str = "patrol"            # "patrol" | "dispatch" | "idle"
+    # crashed robots this robot has sensed nearby (id -> position): static obstacles it plans around
+    known_crashed: Dict[int, np.ndarray] = field(default_factory=dict)
+    crash_clearance: float = 0.65   # m kept from a crashed robot's centre when planning
+
+    def plan_to(self, goal, env: Environment) -> List[np.ndarray]:
+        """A* path to ``goal`` around walls and the crashed robots this robot knows of."""
+        from .planning import plan_path
+        avoid = list(self.known_crashed.values())
+        # one grid cell of margin: a path through cells just outside the clearance would
+        # still be clipped by the continuous safety check between cell centres
+        return plan_path(self.position, goal, env, avoid=avoid or None,
+                         avoid_radius=self.crash_clearance + env.resolution)
 
     # ---- motion --------------------------------------------------------
     def set_path(self, waypoints: List[np.ndarray]) -> None:

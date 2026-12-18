@@ -9,6 +9,10 @@ Protocols (``dispatch_mode``; see sim/dispatch_allocation.py, sim/dispatch_searc
   search_solo     ablation: the entry robot searches alone (no flooding, no sharing)
   search_nomaps   ablation: helpers and claims, but no cleared-map exchange
   search_noclaims ablation: helpers and maps, but no claims
+  search_notakeover ablation: nobody resumes the search if the chaser fails
+
+Condition chaser_crash: the robot responsible for the query (the dispatched robot, or
+the search's chaser once one has seen the target) crashes 2 s after taking it on.
 
 Usage:
   python3 run_dispatch_comparison.py --seeds 40
@@ -36,6 +40,7 @@ PROTOCOLS = {
     "search_solo": ("decentralized", {"dispatch_mode": "search", "search_options": {"helpers": False, "share_maps": False, "claims": False}}),
     "search_nomaps": ("decentralized", {"dispatch_mode": "search", "search_options": {"share_maps": False}}),
     "search_noclaims": ("decentralized", {"dispatch_mode": "search", "search_options": {"claims": False}}),
+    "search_notakeover": ("decentralized", {"dispatch_mode": "search", "search_options": {"found_ttl": 1e9}}),
 }
 
 CONDITIONS = {
@@ -44,7 +49,34 @@ CONDITIONS = {
     "range_4": {"comm_range": 4.0},
     "server_crash": {"coordinator_failure_time": 50.0},
     "frequent_moves": {"relocation_min": 15.0, "relocation_max": 45.0},
+    "chaser_crash": {},
 }
+CRASH_AFTER = {"chaser_crash": 2.0}       # s after a robot takes the query on
+
+
+def responsible(sim):
+    """Robot currently carrying the query: the dispatched robot, or the search's chaser."""
+    for a in sim.dispatcher.active.values():
+        rid = getattr(a, "chaser", None) if hasattr(a, "chaser") else a.robot.id
+        if rid is not None:
+            return rid
+    return None
+
+
+def crash_responsible(delay):
+    seen = {}
+    def callback(sim):
+        if seen.get("done"):
+            return
+        rid = responsible(sim)
+        if rid is None:
+            return
+        t0 = seen.setdefault(rid, sim.t)
+        if sim.t - t0 >= delay:
+            robot = next(r for r in sim.robots if r.id == rid)
+            robot.fail(sim.t)
+            seen["done"] = True
+    return callback
 
 
 def run(job):
@@ -54,7 +86,7 @@ def run(job):
                                                    **CONDITIONS[condition], **extra)
     t0 = time.time()
     sim = Simulation(cfg)
-    sim.run()
+    sim.run(callback=crash_responsible(CRASH_AFTER[condition]) if condition in CRASH_AFTER else None)
     res = sim.dispatcher.results[0] if sim.dispatcher.results else None
     search_bytes = sum(r.payload_size for r in sim.comm.log if r.t >= 100.0)
     row = {"protocol": protocol, "condition": condition, "seed": seed, "sec": time.time() - t0,
