@@ -607,11 +607,13 @@ depends on how robots use evidence that an area is empty.
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{figures/tradeoff.pdf}
-\caption{Whole-trial RMSE difference (centralised minus
-decentralised) with approximate 95\% CIs. Negative values favour
-centralised fusion. Normal operation and permanent server failure
-use 50 seeds. Other rows use 20. The 6\,m and 0\% rows reuse the
-same control runs.}
+\caption{Consensus advantage: centralised minus decentralised
+whole-trial RMSE, with approximate 95\% CIs. Positive (shaded) values
+mean consensus tracked more accurately. Hollow markers are the default
+6\,m range and 0\% loss, which share the same 20 control runs. The
+server outage lasts 60\,s; in the robot failure case two of five
+robots fail. Normal operation and server crash use 50 seeds, the
+other points 20.}
 \label{fig:tradeoff}
 \end{figure}
 

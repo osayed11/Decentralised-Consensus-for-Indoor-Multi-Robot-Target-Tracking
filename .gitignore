@@ -3,6 +3,16 @@ __pycache__/
 .DS_Store
 results/*
 !results/.gitkeep
+# Result sets behind the paper (small; let the figure scripts run without re-simulating)
+!results/paper/
+!results/robustness/
+!results/consensus_ablation/
+!results/dispatch_comparison/
+!results/dispatch/
+results/dispatch/*
+!results/dispatch/study_defence_default/
+results/dispatch/study_defence_default/cells/
+results/dispatch/study_defence_default/*.zip
 *.mp4
 *.gif
 .venv/

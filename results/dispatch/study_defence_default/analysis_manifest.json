@@ -1,0 +1,183 @@
+{
+  "schema_version": 2,
+  "status": "complete",
+  "created_utc": "2026-12-17T18:35:41.672210+00:00",
+  "protocol": {
+    "protocol_version": 2,
+    "base_config": "sim/configs/dispatch_pilot.yaml",
+    "splits": {
+      "development": {
+        "first_seed": 100,
+        "n_seeds": 5
+      },
+      "evaluation": {
+        "first_seed": 1000,
+        "n_seeds": 30
+      }
+    },
+    "conditions": {
+      "default": {},
+      "frequent_relocation": {
+        "relocation_min": 10.0,
+        "relocation_max": 30.0
+      },
+      "message_loss": {
+        "packet_loss_prob": 0.3
+      }
+    },
+    "strategies": [
+      "independent",
+      "centralized",
+      "decentralized"
+    ],
+    "variants": {
+      "nearest": {
+        "dispatch_policy": "nearest_route"
+      },
+      "covariance": {
+        "dispatch_policy": "confidence_constrained",
+        "dispatch_use_p_stay": false
+      },
+      "mixture": {
+        "dispatch_policy": "confidence_constrained",
+        "dispatch_use_p_stay": true
+      }
+    },
+    "confidence_threshold": 0.9,
+    "sensitivity_thresholds": [
+      0.5,
+      0.7,
+      0.9,
+      0.95
+    ],
+    "bootstrap_repetitions": 10000,
+    "analysis_seed": 226,
+    "primary_contrast": "mixture minus nearest, separately within each condition and architecture",
+    "primary_metric": "success by 60-second deadline, denominator all issued queries",
+    "secondary_metrics": [
+      "deadline-penalised completion time",
+      "actual dispatched distance",
+      "decision-change rate",
+      "fallback rate",
+      "endpoint coverage",
+      "success away from endpoint"
+    ],
+    "interpretation": "Estimation architecture comparisons are descriptive context. Sensitivity replays decisions only, not counterfactual outcomes. No threshold is selected using evaluation outcomes. Intervals are pointwise; no familywise significance claims. Passive private coverage refresh is disabled after the initial footprint; it does not inform navigation, sensing, estimation or dispatch.",
+    "simulation_overrides": {
+      "exploration_observe_interval": 1000000000.0
+    }
+  },
+  "python": "3.13.2 (v3.13.2:4f8bb3947cf, Feb  4 2025, 11:51:10) [Clang 15.0.0 (clang-1500.3.9.4)]",
+  "executable": "/usr/local/bin/python3",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "packages": {
+    "numpy": "2.2.6",
+    "pandas": "2.2.3",
+    "networkx": "3.7",
+    "matplotlib": "3.10.7",
+    "PyYAML": "6.0.2"
+  },
+  "git_commit": "6e53bd11c242b6e89e70955a55041c72821d6283",
+  "git_branch": "main",
+  "git_status": "M README.md\n M SHARED_COMPONENTS.md\n M docs/calibration-findings.md\n M docs/hybrid-consensus-method.md\n M make_figures.py\n M results/paper/figures/loss_reloc.png\n M results/paper/figures/loss_rmse.png\n M results/paper/figures/range_reloc.png\n M results/paper/figures/range_rmse.png\n M results/paper/figures/server_crash_series.png\n M results/paper/figures/teamsize_bytes.png\n M results/paper/figures/teamsize_reloc.png\n M results/paper/figures/teamsize_rmse.png\n M results/paper/tables.md\n M run_consensus_ablation.py\n M run_dispatch_experiments.py\n M run_paper_experiments.py\n M sim/__init__.py\n M sim/dispatch.py\n M sim/dispatch_experiments.py\n M sim/harness.py\n M sim/strategies.py\n M tests/test_consensus.py\n M tests/test_dispatch.py\n M tests/test_dispatch_selection.py\n?? run_dispatch_comparison.py\n?? sim/dispatch_allocation.py\n?? sim/dispatch_search.py\n?? tests/test_dispatch_allocation.py\n?? tests/test_dispatch_search.py",
+  "source_sha256": {
+    "README.md": "fce2d3d1d4f484a0b20c5b59e6ef3e426789736da1972e881e32a6f38d429dd4",
+    "demo.py": "0a94f662481f8b93054b9abc1c4d8189767a2a46078c743283242a13a9a4342b",
+    "docs/dispatch-evaluation.md": "452dbd9536b9e8b610c9cc4720d1700b0c4cb79c4d2ce702e80ebb4da080be98",
+    "make_dispatch_figures.py": "448894de0739e8ddf1e8ee416704d3753b09c5f56f926ad0ee04a3bcab2159c3",
+    "make_figures.py": "730f3438f1998c386782537a69c8bf7238528b89d85d6be296e8b47c7b881dfe",
+    "run_consensus_ablation.py": "f8956759a4d8ffd3cc4a5dc92bf2259f8c01b02a58646385dc1f2f8b733968b5",
+    "run_dispatch_comparison.py": "ba1e1388551183a34d4924a995c33c5956d28c1c363fdb6ee5c633aaeb4d1e70",
+    "run_dispatch_experiments.py": "afbee6b376802245273c619cec85e410abdde8093294907794cdc51951fbe278",
+    "run_experiments.py": "694fc6e03f0f35785e5d85a7e2ef23a49309594045a4ac4bd531872912e3a2a8",
+    "run_paper_experiments.py": "876afce0271f5d569e5f2b503e2e2372863e41922363e811238db74d4dbe76b6",
+    "show_exploration.py": "c1ce3c5d06e5194a5655ad3121869afa1af99dc4c7e613d4bc33bee33fad4acd",
+    "sim/__init__.py": "57a0918c21ef10d1fb09ef3daf506d9a0d27efd4fedad2305baa67509dbb6a49",
+    "sim/comms.py": "0aea655a83a9f097e015890665dcd690359b283541ce0abd803dd2afa2470f2b",
+    "sim/configs/default.yaml": "2b97ac88031b52b5b074b45295e475f00352648b2749f55182c1d166611dbd17",
+    "sim/configs/dispatch_confidence_pilot.yaml": "050ca008262f66a464515ef1fa10a6a07f9d0659a91e7182ce7a1289ce997f18",
+    "sim/configs/dispatch_pilot.yaml": "c38784c31372b44e960ccbfc19222858390262fa968ee122706ce6053cb686f3",
+    "sim/configs/dispatch_study.json": "71e54574b988ebde6fd95b37a8a11557366abbd0ed891df4e1a244196dc44ecd",
+    "sim/configs/failures.yaml": "67fa65126c07e0ac161680cc1080e4fa5fe17778fa1964e8e449ed4b14b3c6c4",
+    "sim/configs/faults.yaml": "08126a8a1aa4975a95eac07d47d2f73ce16f2631af7446f226deca940ca3a840",
+    "sim/configs/independent_exploration.yaml": "6b63862711a1d449c9d7be56b49d570b8cb7069e70a0aa6fb07f74d45a6061ad",
+    "sim/configs/scalability.yaml": "af790dfdcd33f87b4c89ea858d1b916e1a7d8dbf983db4c057c46a10002ee375",
+    "sim/configs/server_failure.yaml": "0a06de012b6036c89c3dfb1023cccedb19636bf9d47845c3a748b612cd34d992",
+    "sim/consensus.py": "c1a7b7eff237667b4c640d943a2d72dbc274910431f3f917ce0533a02aee5020",
+    "sim/dispatch.py": "03b119724dfc3d82e982be7cdde72895a40120861b01b1c1b21796133a417515",
+    "sim/dispatch_allocation.py": "d796e78a67882ce7a03a19998df99d5a713239f8963b56126dd4938804027886",
+    "sim/dispatch_analysis.py": "03ff49d2fdbc82501313ed006df6ff3be79f9adaff268a22e1d2bec3b02e72a3",
+    "sim/dispatch_experiments.py": "a84b7851e2b31c64d9fc8f2de4e819f18b7b3b754a5a888018c1dc16054f9317",
+    "sim/dispatch_search.py": "cc91618d307247d53e0b940ed150d26dd82312b06e8bac9a1627e6ed7bae9cba",
+    "sim/dispatch_selection.py": "00f83bf3d4cf045b2ad18ef7f4230a36d5f6d0a7cf389dc74c978f7b3cb73fa6",
+    "sim/environment.py": "c0bbec4861d707fbcff2309bf03a4665ba61688eaa1bed74aa7d1804edd93a70",
+    "sim/estimator.py": "7651e76fd217eb8ee7f32dbc1422ecf2e91f26cb1a19d6705bf200613e2155ad",
+    "sim/exploration.py": "f7b3fc0128692808101046ad969408215311d20735b29be8ce7fd0f82b773c41",
+    "sim/faults.py": "dc589f0aaa66559428c67dd7d7a7d316a1213976db230d1f553ba59d8f41ec71",
+    "sim/harness.py": "2e6c61ba1af4db5d998a0939b2468473d5b2505a3ad9826b522ee3b3f5bfdecb",
+    "sim/messages.py": "9b1f18383c1b3331b791281637df4ba209f152948812f9c217f17573259da2b8",
+    "sim/metrics.py": "3ec45c5060d8a2170747bcc57b145e6b75534e4cfdbe69f091e3c15f32ed466a",
+    "sim/planning.py": "9dcf9c091219738b7c10e9ad03f7462dabc21e9e752a70c4f0d255bab92b4e2d",
+    "sim/robot.py": "bb91590d8bcba6b9cdd5f495a55afbd97f3d4e68030fb30e18c570d25f4d9ac4",
+    "sim/safety.py": "127ed496a54fa500dd8df004d12e3fa7aea45b2d27ba5aef26dc90dfe84ca62a",
+    "sim/strategies.py": "eb7939bda4154bcdcfa62dd787d18c695619b19ca71e70ca0002c1895c968c08",
+    "sim/target.py": "3d3d43c6de18ce5ce5203475a987b808a4c709078f9ca9203221bf41bd193822",
+    "sim/tracking.py": "350cfd2942bd80f1c3339ad24325e0068b1e76f85ae75e159c0bff3aa4863d65",
+    "sim/visualize.py": "c8502b7d6f8ff0fa481d8920cfb3a768526eaf35324a9b5097ff82d625a0e4f4",
+    "tests/test_absence.py": "0efed9ef7545a784703b5046ed4b76d918efc03910a72d9f823a5c7f01c8eb73",
+    "tests/test_audit_regressions.py": "9d6d66ea3d897b1f27cc32a81948e3da5fa1e2457ea0c2ac8cffe19080991539",
+    "tests/test_centralized.py": "360432930840989b576908d9f1a27b025d3ef8879f31daec037b016260ebac13",
+    "tests/test_comms.py": "ea2392c109dc221658c85c9957920b464aa0708af69e354d69691a0f98971bc6",
+    "tests/test_consensus.py": "72fff0de64115291559c914b52cdbae171b92b54ac23792957f9a617403a215d",
+    "tests/test_dispatch.py": "8e4e6ef5a2fd76b97a031402d246c130f15bc278aec4ff3ab05c21b3e12236a2",
+    "tests/test_dispatch_allocation.py": "78c49ebb10f050f6f025ad8c58233a158e70e1321db1e31b5a09a1c7ef3d2432",
+    "tests/test_dispatch_analysis.py": "30d2adb95806ab03fbfd420a92df5073dca552e6483379d05c129a1f6f7b588a",
+    "tests/test_dispatch_experiments.py": "e3e28d1e20c925423c3346459a2bd4c22e5ff6dbc3c2fa3fe669661c4d509e55",
+    "tests/test_dispatch_search.py": "9ce96410bfa67695b8eeccec448a25454ffc62175c9af149b0897bae558f059b",
+    "tests/test_dispatch_selection.py": "77659eca0a85e02ead6ca03b58222c89123302bd2556aec34de0570e7de21df9",
+    "tests/test_estimator.py": "d803fd2ccfb52087c42ba0534e517bc8256c2a055647dd53c538dcfd04c6bb69",
+    "tests/test_exploration.py": "6d83e2d893df853c4a40ef85ab22c9dfc20e85729d8369f4b24a887912a658a1",
+    "tests/test_failures.py": "621dc5d04d77ea8f4d8b26bca720516bb98951a43ff507ef73ca186c2a0b2c8c",
+    "tests/test_imm.py": "a2cb4325959e10505defc4fa6b65253f07898cd9efdea223691cef68f9e6d2fb",
+    "tests/test_messages_and_sim.py": "00d41a8c4400594265e5ff585b82a755ec8a94869b58635d8f7e86f3edb7d17c",
+    "tests/test_metrics.py": "8a93b2556097e095736cef5a53b03782545328b79e23e26b88eacc8c85df5dac",
+    "tests/test_robot_safety.py": "ed305d437c5a650d75bb8c0adaf0d614a6f4464ac7d1598805c97160c1d30c7c",
+    "tests/test_target_motion.py": "835922a7c70aca833fb9706a659f21a97657f0e9ea9cbf5b025396369de4b567",
+    "tests/test_tracking.py": "f49872d92f6ade1ad15d86aa45505dd8f8cf9f8f8d6145684d40850c3d3f59cd"
+  },
+  "intervals": "Pointwise 95%: Wilson marginal; conservative exact paired binary; paired bootstrap continuous; seed-cluster bootstrap endpoint coverage.",
+  "notes": "Analysis of frozen saved queries; simulation and analysis source versions are recorded separately.",
+  "phase": "analysis",
+  "analysis_packages": {
+    "scipy": "1.16.2",
+    "Jinja2": "3.1.6",
+    "pytest": "8.3.5"
+  },
+  "simulation_core_unchanged": true,
+  "simulation_source_archive_sha256": "b8e49c1fd5054a82379e84fb8fc3e5024192c76728dfff0a117719033ca55e6a",
+  "analysis_source_archive_sha256": "118786c2a78f31595aa640d7d37caf970a5a72fa4ed1aba36737f292942a1783",
+  "artifact_sha256": {
+    "evaluation_summary.csv": "dc8ec6d5fd6e3ae897a123a1e3e6ae36640c9989550f59ce5d9a4eef3b0561d7",
+    "paired_differences.csv": "ad4521f2fc0d7914abc0375438e2276b2b64ef628d55a8b48b5035cb36c17303",
+    "endpoint_coverage.csv": "d1f8ae665890f854aeaa387458b1f661e432af64e16abbb06bb57a50874498fd",
+    "candidates.csv": "80f805f216f04b0418215a4f58db0e2fefcfadbeaef27a0d279d0bed3cc681d8",
+    "changed_cases.csv": "3ab96f2405847534c07e2c7e4977bc8784c502c937c1f8750c670ef75ebf910f",
+    "queries.csv": "148a2b11a4a1a2ccf9d219233ebf78bef014042872583520d4aa7f0f49ff5b1f",
+    "sensitivity_decisions.csv": "5771169ee266bdc63b28f9985066fb52e676418995292904f9bca5188e30067c",
+    "analysis_trials.csv": "e5e1c16a0d914e8b3c9a37432fd299b43cd1902bb3b21e4424ee515dbc9100a0",
+    "paired_table.tex": "32901864a1b9b0bf57e64d35e81cc178e14778ccd91c6be66591a6047bfbc174",
+    "evaluation_table.tex": "838cf15fc92dfeb641015c51bf7e6898549db2ba482d6a6a96f3ffdeff86b7e3",
+    "figures/threshold_sensitivity.pdf": "c40a3c1731cf71dd25495e443d11e536b6f45e54bd2d5e1d98c9a6d2c55a2599",
+    "figures/threshold_sensitivity.png": "d6c6d695622b0c7c50890d11bf5bcaee832d84daa58708eddfbcf059ff1080f0",
+    "figures/dispatch_success.pdf": "2fdcc2ef383bef4188130da950b20bcf2297cfbb8ffedce3354f100fe5216ba0",
+    "figures/dispatch_success.png": "6a072a70c4fb907d5171c8e0bf54dd4cbeb01c9dc18fec2de4623ae48c415cfe",
+    "figures/endpoint_coverage.png": "04eb3425be75f45f13512d2ce5caa45fbafc94eb187e40c83df06f988d9f372d",
+    "figures/policy_activity.pdf": "7bf05b01b7c23b9dd911074f26ffba5e7706cc1fec1abd77d67700e9ec066386",
+    "figures/paired_effects.pdf": "d46461459551a9bb4c50e3a5c62a7b9b629c332510155b07cd54d46189a80b97",
+    "figures/policy_activity.png": "40f76466e91ecc5774da10f90efa8ae9b4b2e1d72001afb2582aa58591163888",
+    "figures/paired_effects.png": "2a87eb642b81e9b6c5e864d1597fe1952507d5fbd9a79af1e0fb8a72cd247082",
+    "figures/endpoint_coverage.pdf": "ae0a28a4d007017ccd03ffdc5812d48e7543cdfc804a8a3542e1afbe11c8dea6",
+    "figures/changed_choice_example.png": "e405b11c715ac06dab22dc189b68aaade3db4d871881187e02fba581f6c90f50",
+    "figures/changed_choice_example.pdf": "cafb6ac773c282fc073459eeee13e742481df65d52e22ecda852113bb7f5cec1"
+  }
+}

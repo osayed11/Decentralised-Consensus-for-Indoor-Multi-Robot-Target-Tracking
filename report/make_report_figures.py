@@ -15,8 +15,6 @@ Figures and their sources:
     query_example.pdf  Fig. 4  re-simulates seed 34 of the four-robot query study
                                (run_dispatch_comparison.py settings, default condition)
                                with nearest-route dispatch and with cooperative search.
-    crash_series.pdf   (spare) team error over time around the server crash, from
-                               results/paper/series.csv.
 
 The CSV inputs are written by run_paper_experiments.py and run_consensus_ablation.py
 (see the README). Fig. 1 is drawn in TikZ inside report/main.tex.
@@ -116,44 +114,53 @@ def tradeoff():
 
     groups = [
         ("Failures", "#1f3b57", "o", [
-            ("Normal", paired(head, "condition", "default", c, d)),
-            ("Server crash", paired(head, "condition", "server_crash", c, d)),
-            ("60 s outage", paired(rob, "scenario", "server_outage", c, "full", strat_col="variant")),
-            ("2/5 robots fail", paired(rob, "scenario", "robot_crash", c, "full", strat_col="variant")),
+            ("Normal\n", paired(head, "condition", "default", c, d)),
+            ("Server\ncrash", paired(head, "condition", "server_crash", c, d)),
+            ("Server\noutage", paired(rob, "scenario", "server_outage", c, "full", strat_col="variant")),
+            ("Robots\nfail", paired(rob, "scenario", "robot_crash", c, "full", strat_col="variant")),
         ]),
-        ("Radio range", "#1b7a6e", "s", [
-            (f"{r} m", paired(rng, "condition", r, c, d)) for r in sorted(rng.condition.unique())
+        ("Range (m)", "#1b7a6e", "s", [
+            (f"{r:g}", paired(rng, "condition", r, c, d)) for r in sorted(rng.condition.unique())
         ]),
-        ("Packet loss", "#a0522d", "D", [
-            (f"{int(round(p * 100))}%", paired(loss, "condition", p, c, d))
+        ("Loss (%)", "#a0522d", "D", [
+            (f"{int(round(p * 100))}", paired(loss, "condition", p, c, d))
             for p in sorted(loss.condition.unique())
         ]),
     ]
 
-    fig, ax = plt.subplots(figsize=(3.4, 3.0))
-    y, ticks, labels = 0, [], []
-    for gi, (_, colour, marker, rows) in enumerate(groups):
-        if gi:
-            ax.axhline(y + 0.5, color="0.8", lw=0.6)
-            y += 0.4
-        for label, (m, ci) in rows:
-            y += 1
-            ax.errorbar(m, y, xerr=ci, fmt=marker, color=colour, ms=4, capsize=2, lw=1)
-            ticks.append(y)
-            labels.append(label)
-    ax.axvline(0, color="k", lw=0.7)
-    ax.set_yticks(ticks, labels, fontsize=7)
-    ax.invert_yaxis()
-    ax.tick_params(axis="x", labelsize=7)
-    ax.set_xlabel("Centralised $-$ decentralised RMSE (m)", fontsize=7)
-    ax.text(0.02, 1.01, "Centralised lower", transform=ax.transAxes, fontsize=6.5, weight="bold")
-    ax.text(0.98, 1.01, "Decentralised lower", transform=ax.transAxes, fontsize=6.5,
-            weight="bold", ha="right")
-    ax.grid(axis="x", color="0.92", lw=0.5)
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    fig.tight_layout(pad=0.2)
-    fig.savefig(os.path.join(OUT, "tradeoff.pdf"), bbox_inches="tight", pad_inches=0.03)
+    # Three side-by-side panels sharing one vertical axis. The plotted value is
+    # centralised minus decentralised RMSE, labelled as the consensus
+    # advantage so that "up" reads directly as "consensus more accurate".
+    # Hollow markers are the default setting inside each sweep.
+    defaults = {"Range (m)": "6", "Loss (%)": "0"}
+    ylo, yhi = -1.15, 1.6
+    fig, axes = plt.subplots(1, 3, figsize=(3.5, 1.9), sharey=True,
+                             gridspec_kw={"width_ratios": [6.4, 4.2, 4.2], "wspace": 0.08})
+    for ax, (title, colour, marker, rows) in zip(axes, groups):
+        ax.axhspan(0, yhi, color="#eef3f8", lw=0, zorder=0)
+        xs = range(len(rows))
+        for x, (lab, (m, ci)) in zip(xs, rows):
+            hollow = defaults.get(title) == lab
+            ax.errorbar(x, m, yerr=ci, fmt=marker, color=colour, ms=3.5, capsize=1.8, lw=0.9,
+                        mfc="white" if hollow else colour, mew=0.9, zorder=3)
+        ax.axhline(0, color="k", lw=0.6, zorder=2)
+        ax.set_xticks(list(xs), [lab for lab, _ in rows])
+        ax.set_xlim(-0.55, len(rows) - 0.45)
+        ax.set_ylim(ylo, yhi)
+        ax.set_title(title, fontsize=7, pad=3)
+        ax.tick_params(axis="y", labelsize=6, length=2, pad=1.5)
+        ax.tick_params(axis="x", labelsize=5.5, length=2, pad=1.5)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+    for ax in axes[1:]:
+        ax.tick_params(axis="y", left=False)
+        ax.spines["left"].set_visible(False)
+    axes[0].set_ylabel("Consensus advantage (m)", fontsize=6.5, labelpad=2)
+    axes[0].text(0.03, 0.97, "consensus better $\\uparrow$", transform=axes[0].transAxes,
+                 fontsize=5.5, ha="left", va="top", style="italic", color="0.3")
+    axes[0].text(0.03, 0.03, "centralised better $\\downarrow$", transform=axes[0].transAxes,
+                 fontsize=5.5, ha="left", va="bottom", style="italic", color="0.3")
+    fig.savefig(os.path.join(OUT, "tradeoff.pdf"), bbox_inches="tight", pad_inches=0.01)
     plt.close(fig)
 
 
@@ -233,39 +240,7 @@ def query_example(seed=34):
     plt.close(fig)
 
 
-# ---------------------------------------------------------------------------
-# spare: error over time around the server crash (not in the final paper)
-# ---------------------------------------------------------------------------
-def crash_series():
-    s = pd.read_csv(os.path.join(RES, "paper", "series.csv"))
-    styles = [("independent", "Independent", "#888888", ":"),
-              ("centralized", "Centralised", "#1f3b57", "-"),
-              ("decentralized", "Decentralised (ours)", "#c0392b", "-")]
-    fig, ax = plt.subplots(figsize=(3.4, 1.7))
-    for key, label, colour, ls in styles:
-        d = s[s.strategy == key].pivot_table(index="sec", columns="seed", values="mean")
-        d = d.rolling(10, min_periods=1).mean()          # 10 s moving average per seed
-        m = d.mean(axis=1)
-        ci = 1.96 * d.std(axis=1, ddof=1) / np.sqrt(d.shape[1])
-        ax.plot(m.index, m, color=colour, ls=ls, lw=1.1, label=label)
-        ax.fill_between(m.index, m - ci, m + ci, color=colour, alpha=0.15, lw=0)
-    ax.axvline(100, color="k", lw=0.7, ls="--")
-    ax.text(102, ax.get_ylim()[1] * 0.97, "server fails", fontsize=6.5, va="top")
-    ax.set_xlabel("Time (s)", fontsize=7)
-    ax.set_ylabel("Mean error (m)", fontsize=7)
-    ax.tick_params(labelsize=7)
-    ax.set_xlim(0, s.sec.max())
-    ax.legend(fontsize=6.5, frameon=False, loc="upper right", ncol=3,
-              bbox_to_anchor=(1.0, 1.18))
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    fig.tight_layout(pad=0.3)
-    fig.savefig(os.path.join(OUT, "crash_series.pdf"))
-    plt.close(fig)
-
-
-FIGURES = {"sim_frame": sim_frame, "tradeoff": tradeoff, "query_example": query_example,
-           "crash_series": crash_series}
+FIGURES = {"sim_frame": sim_frame, "tradeoff": tradeoff, "query_example": query_example}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(FIGURES)

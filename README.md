@@ -3,8 +3,10 @@
 2D simulation of N robots searching for and tracking K relocating targets in an
 indoor floor plan.  Built to the spec in `simulation-spec.md`.  The simulation
 infrastructure, independent estimation, centralized fusion and decentralized
-hybrid consensus are implemented. Dispatch supports a belief-only nearest-route
-baseline and a configurable confidence-constrained selection policy.
+hybrid consensus (with a defence against false reports) are implemented. Queries
+can be answered by global nearest-route dispatch, a central server (Hungarian or
+greedy), a contract-net auction, or decentralised cooperative search (the default).
+The paper source and figure scripts are in `report/`.
 
 ## Module status
 
@@ -21,8 +23,12 @@ baseline and a configurable confidence-constrained selection policy.
 | `sim/visualize.py` | complete | 2D view (robots, sensor circles, true target, beliefs + covariance ellipses, comm edges), animation / frame export, result plots |
 | `sim/strategies.py`, `sim/consensus.py` | complete | All three strategies run the shared estimator (`sim/estimator.py`); `independent`, `centralized` and `decentralized` (hybrid consensus, see below) are implemented. See `SHARED_COMPONENTS.md` |
 | `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `SHARED_COMPONENTS.md` |
-| **`sim/dispatch.py::select_robot_for_dispatch`** | **baseline implemented** | Shortest feasible planned route to each available robot's own estimate; no target truth or covariance in selection |
-| `sim/dispatch_selection.py` | implemented | Confidence-constrained nearest route, Gaussian-mixture endpoint bound and explicit nearest-route fallback |
+| `sim/dispatch.py::select_robot_for_dispatch` | complete | Shortest feasible planned route to each available robot's own estimate; no target truth or covariance in selection |
+| `sim/dispatch_selection.py` | complete | Confidence-constrained nearest route, Gaussian-mixture endpoint bound and explicit nearest-route fallback |
+| `sim/dispatch_allocation.py` | complete | Who answers a query: `global`, `hungarian`, `central_greedy`, `auction` (see `dispatch_mode` below) |
+| `sim/dispatch_search.py` | complete | Query-time cooperative search: shared empty-cell maps, goal claims, heartbeat take-over after a crash |
+| `sim/dispatch_experiments.py`, `sim/dispatch_analysis.py` | complete | Matched single-query selection study and its paired analysis |
+| `sim/safety.py`, `sim/exploration.py`, `sim/tracking.py` | complete | Local collision avoidance, private exploration memory for patrol, explore/track/reacquire navigation |
 
 Gate default: a relocation reset needs 3 outlier sightings in a row
 (`strategy_kwargs: {confirm: 3}`); one far sighting is withheld, not fused.
@@ -31,7 +37,7 @@ Gate default: a relocation reset needs 3 outlier sightings in a row
 ## Install / run
 
 ```bash
-pip install numpy matplotlib networkx pandas pyyaml pytest scipy jinja2   # pillow or ffmpeg for animation export
+pip install -r requirements.txt      # tested with Python 3.13; pillow or ffmpeg for animation export
 pytest -q tests                                              # shared components
 python run_experiments.py --config sim/configs/default.yaml --trials 10
 python demo.py --duration 120                          # live animation (2x real time; --speed 1 for real time)
@@ -70,14 +76,17 @@ python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 
 Every number and data figure in the paper comes from the commands below, run from the
 repository root. All runs are seeded, so they reproduce exactly. Each command writes its CSVs
-under `results/` (only `results/paper/` is kept in git; the other folders are regenerated).
+under `results/`. The result sets the paper uses (`results/paper/`, `results/robustness/`,
+`results/consensus_ablation/`, `results/dispatch_comparison/` and the summary files of
+`results/dispatch/study_defence_default/`) are kept in git, so the tables and figures can be
+checked and redrawn without re-simulating; other output folders are regenerated.
 
 | Paper item | Command | Output |
 |---|---|---|
 | Table II (tracking), broadcast interval, team size, attack | `python3 run_paper_experiments.py --experiments headline,range,loss,teamsize,rate,adversarial` | `results/paper/*.csv`, summary in `results/paper/tables.md` (`python3 make_figures.py`) |
 | Outage and robot-crash rows of Fig. 3 | `python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness` | `results/robustness/runs.csv`, `paired.csv` |
 | Ablation of empty checks and trust weights | `python3 run_consensus_ablation.py --seeds 20` | `results/consensus_ablation/paired.csv` |
-| Three-robot selection study | `python3 run_dispatch_experiments.py --out results/dispatch/study_reproduction` | per-cell `queries.csv` and summary |
+| Three-robot selection study | `python3 run_dispatch_experiments.py --out results/dispatch/study_reproduction` | per-cell `queries.csv` and summary (paper run: `results/dispatch/study_defence_default/`) |
 | Table IV and the query results (four robots, 40 seeds) | `python3 run_dispatch_comparison.py --seeds 40` | `results/dispatch_comparison/runs.csv`, `report.md` |
 | Localisation rescored requiring valid beliefs (44/50, 26.8 s, 32.2 s) | `python3 report/rescore_valid_beliefs.py` | printed table |
 | Figs. 2, 3 and 4 | `python3 report/make_report_figures.py` | `report/figures/` |
@@ -136,10 +145,10 @@ one compact CSV and two selected figures under `results/paper/` are tracked so
 teammates can inspect the findings after cloning. Use `--paper-dir results/paper`
 with the figure command to regenerate that compact evidence set.
 
-Generated evidence belongs under `results/dispatch/` (Git-ignored). The completed
-`study_v2` contains raw records, figures, report notes, source archives and pinned
-dependencies; retain/archive these separately for submission. Existing run
-folders are protected from incompatible overwrites.
+Generated evidence goes under `results/dispatch/`. The study reported in the paper,
+`study_defence_default`, is kept in git without its per-cell raw records and source
+archives (regenerate those with the command above). Existing run folders are
+protected from incompatible overwrites.
 
 ## Target motion (`sim/target.py`)
 
@@ -316,7 +325,7 @@ plt.show()
 ### Who answers a query (`dispatch_mode`)
 
 The policies above run inside a dispatcher that reads every robot's belief
-instantly (`dispatch_mode: global`, the default), which no real team could do
+instantly (`dispatch_mode: global`), which no real team could do
 without a coordinator that never fails and links that never drop. The other
 modes model how the team is organised and pay for it:
 
@@ -328,6 +337,8 @@ modes model how the team is organised and pay for it:
 | `auction` | decentralised | contract-net: a random entry robot floods a call for bids (`dispatch_hop_limit`, each hop losing messages with `packet_loss_prob`); the lowest route to the bidder's own belief wins. The outcome is computed directly rather than through the message layer |
 | `search` | decentralised | query-time cooperative search (`sim/dispatch_search.py`): the query floods through the network, every robot reached searches using the consensus belief, `p_stay` and a shared map of where each target has been seen absent (merged by element-wise max), avoiding goals claimed by closer neighbours; the first robot to see the target is dispatched to it, and if it crashes the others resume the search once its heartbeat stops (`found_ttl`). `search_options` sets `helpers`, `share_maps`, `claims`, `found_ttl` and the periods (`SearchOptions`) |
 | `strategy` | matches the tracker | `hungarian` for centralised, `search` for decentralised, `global` otherwise |
+
+The default is `search`.
 
 `python3 run_dispatch_comparison.py --seeds 40` compares them on the same seeds
 (with search ablations and loss, range, server-crash and frequent-move
@@ -341,16 +352,3 @@ Key ones: `n_robots`, `n_targets`, `strategy`, `strategy_kwargs`, `max_speed`, `
 (`holonomic` | `diffdrive`), `relocation_dist/min/max/mean`, `packet_loss_prob`,
 `robot_failures` (`{robot_id: t}`), `query_times` / `query_interval`,
 `dispatch_success_radius`, `dispatch_timeout`, `dispatch_mode`, `dispatch_hop_limit`, `search_options`, `n_spoofers`, `dt`, `time_limit`, `n_trials`, `seed`.
-
-## Implementing the research logic
-
-* **Strategies** (`sim/strategies.py`): override `update_belief`, `detect_relocation`,
-  `get_messages_to_send` (and optionally `extra_events` to log extra per-robot events). `neighbor_messages` is the list of payload dicts delivered
-  to `robot.inbox` since the previous step. Return a `Belief(mean, cov, timestamp, source)`.
-* **Comms** (`sim/comms.py`): `build_graph` should add an edge when
-  `distance <= comm_range` between alive robots; `send_message` should check the edge,
-  apply `packet_loss_prob` with `self.rng`, append a `MessageRecord` to `self.log`
-  and push the payload into `receiver.inbox` on delivery.
-* **Dispatch selection** (`sim/dispatch.py`): `select_robot_for_dispatch(robots, beliefs, target, env)`
-  receives `beliefs[robot_id][target_id]`. The implemented nearest-route baseline
-  reads only `target.id`, uses the existing planner and never reads `target.position`.

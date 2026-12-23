@@ -1,0 +1,60 @@
+\begin{tabular}{llllrrrrrrr}
+\toprule
+condition & architecture & variant & metric & n & difference & low & high & improvements & harms & degenerate_bootstrap \\
+\midrule
+default & centralized & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+default & centralized & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & centralized & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & centralized & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+default & centralized & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & centralized & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & decentralized & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+default & decentralized & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & decentralized & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & decentralized & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+default & decentralized & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & decentralized & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & independent & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+default & independent & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & independent & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & independent & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+default & independent & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+default & independent & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+frequent_relocation & centralized & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+frequent_relocation & centralized & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+frequent_relocation & centralized & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+frequent_relocation & centralized & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+frequent_relocation & centralized & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+frequent_relocation & centralized & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+frequent_relocation & decentralized & covariance & success_by_deadline & 30 & 0.033 & -0.135 & 0.195 & 1 & 0 & False \\
+frequent_relocation & decentralized & covariance & completion_cost & 30 & -1.827 & -5.480 & 0.000 & 1 & 0 & False \\
+frequent_relocation & decentralized & covariance & distance_per_query & 30 & -0.008 & -0.024 & 0.000 & 1 & 0 & False \\
+frequent_relocation & decentralized & mixture & success_by_deadline & 30 & 0.033 & -0.135 & 0.195 & 1 & 0 & False \\
+frequent_relocation & decentralized & mixture & completion_cost & 30 & -1.827 & -5.480 & 0.000 & 1 & 0 & False \\
+frequent_relocation & decentralized & mixture & distance_per_query & 30 & -0.008 & -0.024 & 0.000 & 1 & 0 & False \\
+frequent_relocation & independent & covariance & success_by_deadline & 30 & 0.033 & -0.135 & 0.195 & 1 & 0 & False \\
+frequent_relocation & independent & covariance & completion_cost & 30 & -1.827 & -5.480 & 0.000 & 1 & 0 & False \\
+frequent_relocation & independent & covariance & distance_per_query & 30 & -0.007 & -0.022 & 0.000 & 1 & 0 & False \\
+frequent_relocation & independent & mixture & success_by_deadline & 30 & 0.033 & -0.135 & 0.195 & 1 & 0 & False \\
+frequent_relocation & independent & mixture & completion_cost & 30 & -1.827 & -5.480 & 0.000 & 1 & 0 & False \\
+frequent_relocation & independent & mixture & distance_per_query & 30 & -0.007 & -0.022 & 0.000 & 1 & 0 & False \\
+message_loss & centralized & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+message_loss & centralized & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & centralized & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & centralized & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+message_loss & centralized & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & centralized & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & decentralized & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+message_loss & decentralized & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & decentralized & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & decentralized & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+message_loss & decentralized & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & decentralized & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & independent & covariance & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+message_loss & independent & covariance & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & independent & covariance & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & independent & mixture & success_by_deadline & 30 & 0.000 & -0.136 & 0.136 & 0 & 0 & False \\
+message_loss & independent & mixture & completion_cost & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+message_loss & independent & mixture & distance_per_query & 30 & 0.000 & 0.000 & 0.000 & 0 & 0 & True \\
+\bottomrule
+\end{tabular}
