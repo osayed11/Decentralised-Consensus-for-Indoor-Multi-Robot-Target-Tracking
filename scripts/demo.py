@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Visual sanity check: animate one trial.
 
-  python demo.py                                 # live window
-  python demo.py --save results/demo.gif         # export (pillow)
-  python demo.py --save results/demo.mp4         # export (ffmpeg)
-  python demo.py --frames results/frames         # PNG frames every 1 s
+  python scripts/demo.py                                 # live window
+  python scripts/demo.py --save results/demo.gif         # export (pillow)
+  python scripts/demo.py --save results/demo.mp4         # export (ffmpeg)
+  python scripts/demo.py --frames results/frames         # PNG frames every 1 s
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 
 from sim.harness import SimConfig, Simulation

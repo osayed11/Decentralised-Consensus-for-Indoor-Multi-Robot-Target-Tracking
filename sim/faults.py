@@ -1,6 +1,6 @@
 """Fault injection: unexpected robot and coordinator (server) failures.
 
-Failure model (decided 2026-11-22, see SHARED_COMPONENTS.md "Failures"):
+Failure model (decided 2026-11-22, see docs/SHARED_COMPONENTS.md "Failures"):
 
 * **Unexpected = constant risk.**  Each robot fails during a trial with
   probability ``robot_failure_prob``; its failure time is exponential (constant

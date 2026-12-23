@@ -1,4 +1,6 @@
 """Recompute dispatch statistics and publication exports from saved CSV files."""
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 import json
 import hashlib
@@ -173,7 +175,7 @@ def make_figures(folder):
             text.append(f"- {row.variant} minus nearest success difference: {row.difference:+.3f}, conservative paired 95% interval [{row.low:+.3f}, {row.high:+.3f}]; improved {row.improvements}, worsened {row.harms}.\n")
     text.extend(["\n## Interpretation constraints\n", "This study evaluates one-query, fixed-destination dispatch with teleporting relocations before the query. It does not establish performance on continuously carried targets, repeated queries or other maps. Endpoint confidence is a conservative model approximation, not a calibrated guarantee of complete dispatch success. En-route encounters can succeed despite incorrect endpoints. No threshold was selected using evaluation outcomes.\n"])
     (folder / "findings.md").write_text("\n".join(text), encoding="utf-8")
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     manifest = experiment_manifest(SimConfig(), [], root)
     manifest["phase"] = "analysis"
     for key in ("config", "policy", "seeds"):

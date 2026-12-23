@@ -3,12 +3,14 @@
 
 Examples
 --------
-  python run_experiments.py --config sim/configs/default.yaml
-  python run_experiments.py --config sim/configs/default.yaml --trials 10 --strategy centralized
-  python run_experiments.py --config sim/configs/scalability.yaml --sweep n_robots 2,4,6,8
-  python run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_prob 0,0.2,0.5,0.8
-  python run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
+  python scripts/run_experiments.py --config sim/configs/default.yaml
+  python scripts/run_experiments.py --config sim/configs/default.yaml --trials 10 --strategy centralized
+  python scripts/run_experiments.py --config sim/configs/scalability.yaml --sweep n_robots 2,4,6,8
+  python scripts/run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_prob 0,0.2,0.5,0.8
+  python scripts/run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 
 from sim.harness import SimConfig, aggregate, run_sweep, run_trials

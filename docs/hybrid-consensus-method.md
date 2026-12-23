@@ -96,18 +96,18 @@ Every comparison is paired by seed (the same seed gives the same target moves in
 
 | Experiment | Script | Conditions |
 |---|---|---|
-| Headline comparison | `run_paper_experiments.py` (`headline`) | default, server crash at 100 s, teleporting target; 50 seeds |
+| Headline comparison | `scripts/run_paper_experiments.py` (`headline`) | default, server crash at 100 s, teleporting target; 50 seeds |
 | Communication range | `range` | 4, 6, 8, 10, 15 m |
 | Team size and cost | `teamsize` | 3, 5, 8, 10 robots; messages and bytes |
 | Packet loss | `loss` | 0, 0.1, 0.2, 0.4, 0.6 |
 | Line of sight | `los` | walls block sensing |
 | Multiple targets | `multitarget` | 2, 3 targets |
 | Error around a server crash | `series` | team error per second |
-| Ablations and robustness | `run_consensus_ablation.py` | five ablation scenarios; server crash, 60 s outage, two robot failures |
+| Ablations and robustness | `scripts/run_consensus_ablation.py` | five ablation scenarios; server crash, 60 s outage, two robot failures |
 
 Metrics: whole-run RMSE; error around moves (from the start of each carry to 30 s after put-down), time until any / every robot is within 1 m after a move, and the share of moves every robot relocalised; failure impact (error after a failure); messages and bytes; and calibration (normalised estimation error, consistent value 2, 95% share within 5.99).
 
-`make_figures.py` writes the figures and tables from the result files.
+`scripts/make_figures.py` writes the figures and tables from the result files.
 
 ## 9. Results
 
@@ -227,7 +227,7 @@ A query asks the team to bring a robot to a named target (within the success rad
 
 No robot needs the server, a global view or a fixed network: a robot with no neighbours still searches on its own map (the `solo` ablation).
 
-**Evaluation** (`run_dispatch_comparison.py`, 40 paired seeds, 4 robots, one query at 100 s, 60 s timeout; `results/dispatch_comparison/`). Success rate:
+**Evaluation** (`scripts/run_dispatch_comparison.py`, 40 paired seeds, 4 robots, one query at 100 s, 60 s timeout; `results/dispatch_comparison/`). Success rate:
 
 | condition | global | auction | hungarian | search | search, solo |
 |---|---|---|---|---|---|

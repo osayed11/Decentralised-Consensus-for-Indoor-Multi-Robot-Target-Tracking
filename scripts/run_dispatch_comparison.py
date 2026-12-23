@@ -15,10 +15,12 @@ Condition chaser_crash: the robot responsible for the query (the dispatched robo
 the search's chaser once one has seen the target) crashes 2 s after taking it on.
 
 Usage:
-  python3 run_dispatch_comparison.py --seeds 40
-  python3 run_dispatch_comparison.py --seeds 5 --conditions default --protocols global,search
-  python3 run_dispatch_comparison.py --report results/dispatch_comparison/runs.csv
+  python3 scripts/run_dispatch_comparison.py --seeds 40
+  python3 scripts/run_dispatch_comparison.py --seeds 5 --conditions default --protocols global,search
+  python3 scripts/run_dispatch_comparison.py --report results/dispatch_comparison/runs.csv
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 import os
 import time

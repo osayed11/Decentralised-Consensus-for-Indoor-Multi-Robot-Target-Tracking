@@ -4,15 +4,17 @@ paired by seed (the same seed gives the same target moves in every run).
 
 Examples
 --------
-  python3 run_consensus_ablation.py --seeds 20
-  python3 run_consensus_ablation.py --seeds 5 --scenarios default,large_team --variants full,no_trust
-  python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full \
+  python3 scripts/run_consensus_ablation.py --seeds 20
+  python3 scripts/run_consensus_ablation.py --seeds 5 --scenarios default,large_team --variants full,no_trust
+  python3 scripts/run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full \
       --out results/robustness
-  python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv   # re-print only
+  python3 scripts/run_consensus_ablation.py --report results/consensus_ablation/runs.csv   # re-print only
 
 Writes ``<out>/runs.csv`` (one row per run) and ``<out>/paired.csv`` (paired
 differences from the full method, mean and 95% CI over seeds).
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 import os
 import sys

@@ -1,7 +1,7 @@
 """Shared per-robot target estimator: Kalman filter + innovation gating + belief reset.
 
 Used identically by all three strategies (independent / centralized / decentralized),
-which then differ only in how information is shared.  See SHARED_COMPONENTS.md.
+which then differ only in how information is shared.  See docs/SHARED_COMPONENTS.md.
 
 Two models (``EstimatorConfig.model``)
 -------------------------------------

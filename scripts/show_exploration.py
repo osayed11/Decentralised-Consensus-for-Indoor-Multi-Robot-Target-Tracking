@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Run one independent trial and save a figure of each robot's private coverage.
 
-Usage: python show_exploration.py --duration 60 --output results/coverage.png
+Usage: python scripts/show_exploration.py --duration 60 --output results/coverage.png
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 from pathlib import Path
 

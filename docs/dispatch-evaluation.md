@@ -101,8 +101,8 @@ Teammates can inspect the CSV/figures immediately or reproduce the full study
 using the commands below. To regenerate the curated evidence after a fresh run:
 
 ```bash
-python run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
-python make_dispatch_figures.py --dir results/dispatch/study_reproduction --paper-dir results/paper
+python scripts/run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
+python scripts/make_dispatch_figures.py --dir results/dispatch/study_reproduction --paper-dir results/paper
 ```
 
 ## Question and declared comparisons
@@ -168,8 +168,8 @@ repository root, with the chosen Python environment:
 
 ```bash
 python -m pytest -q tests
-python run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
-python make_dispatch_figures.py --dir results/dispatch/study_reproduction
+python scripts/run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
+python scripts/make_dispatch_figures.py --dir results/dispatch/study_reproduction
 ```
 
 The study runner archives actual source in `source.zip`, including uncommitted
@@ -302,8 +302,8 @@ fallback flag. Recorded candidates include `endpoint_confidence`,
 decision without re-running selection. No estimator or strategy code changes.
 
 ```bash
-python run_dispatch_experiments.py --config sim/configs/dispatch_confidence_pilot.yaml
-python run_dispatch_experiments.py --config sim/configs/dispatch_confidence_pilot.yaml --no-use-p-stay --name confidence_covariance_only_pilot_v1
+python scripts/run_dispatch_experiments.py --config sim/configs/dispatch_confidence_pilot.yaml
+python scripts/run_dispatch_experiments.py --config sim/configs/dispatch_confidence_pilot.yaml --no-use-p-stay --name confidence_covariance_only_pilot_v1
 python -m pytest -q tests/test_dispatch_selection.py tests/test_dispatch_experiments.py
 ```
 

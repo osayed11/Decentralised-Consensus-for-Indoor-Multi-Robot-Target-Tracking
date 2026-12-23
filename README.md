@@ -1,7 +1,7 @@
 # Multi-Robot Indoor Target Search & Tracking — Simulation
 
 2D simulation of N robots searching for and tracking K relocating targets in an
-indoor floor plan.  Built to the spec in `simulation-spec.md`.  The simulation
+indoor floor plan.  Built to the spec in `docs/simulation-spec.md`.  The simulation
 infrastructure, independent estimation, centralized fusion and decentralized
 hybrid consensus (with a defence against false reports) are implemented. Queries
 can be answered by global nearest-route dispatch, a central server (Hungarian or
@@ -21,8 +21,8 @@ The paper source and figure scripts are in `report/`.
 | `sim/harness.py` | complete | `SimConfig` (YAML/JSON/dataclass), `Simulation` step loop, `run_trials`, `run_sweep`, CSV logs, mean/std/95% CI aggregation |
 | `sim/estimator.py`, `sim/messages.py` | complete | shared resting/carried (IMM) filter, or the single static Kalman filter, with innovation gating and belief reset; agreed message formats |
 | `sim/visualize.py` | complete | 2D view (robots, sensor circles, true target, beliefs + covariance ellipses, comm edges), animation / frame export, result plots |
-| `sim/strategies.py`, `sim/consensus.py` | complete | All three strategies run the shared estimator (`sim/estimator.py`); `independent`, `centralized` and `decentralized` (hybrid consensus, see below) are implemented. See `SHARED_COMPONENTS.md` |
-| `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `SHARED_COMPONENTS.md` |
+| `sim/strategies.py`, `sim/consensus.py` | complete | All three strategies run the shared estimator (`sim/estimator.py`); `independent`, `centralized` and `decentralized` (hybrid consensus, see below) are implemented. See `docs/SHARED_COMPONENTS.md` |
+| `sim/comms.py` | complete | range-based graph, packet loss (own random stream), delivery to `robot.inbox`, per-message log and cost metrics. See `docs/SHARED_COMPONENTS.md` |
 | `sim/dispatch.py::select_robot_for_dispatch` | complete | Shortest feasible planned route to each available robot's own estimate; no target truth or covariance in selection |
 | `sim/dispatch_selection.py` | complete | Confidence-constrained nearest route, Gaussian-mixture endpoint bound and explicit nearest-route fallback |
 | `sim/dispatch_allocation.py` | complete | Who answers a query: `global`, `hungarian`, `central_greedy`, `auction` (see `dispatch_mode` below) |
@@ -39,26 +39,26 @@ Gate default: a relocation reset needs 3 outlier sightings in a row
 ```bash
 pip install -r requirements.txt      # tested with Python 3.13; pillow or ffmpeg for animation export
 pytest -q tests                                              # shared components
-python run_experiments.py --config sim/configs/default.yaml --trials 10
-python demo.py --duration 120                          # live animation (2x real time; --speed 1 for real time)
-python demo.py --save results/demo.gif --duration 60   # export
+python scripts/run_experiments.py --config sim/configs/default.yaml --trials 10
+python scripts/demo.py --duration 120                          # live animation (2x real time; --speed 1 for real time)
+python scripts/demo.py --save results/demo.gif --duration 60   # export
 ```
 
 Sweeps (each value becomes its own results folder plus a combined `sweep_<param>.csv`):
 
 ```bash
-python run_experiments.py --config sim/configs/scalability.yaml --sweep n_robots 2,4,6,8 --trials 20
-python run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_prob 0,0.2,0.5 --trials 20
-python run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
+python scripts/run_experiments.py --config sim/configs/scalability.yaml --sweep n_robots 2,4,6,8 --trials 20
+python scripts/run_experiments.py --config sim/configs/faults.yaml --sweep packet_loss_prob 0,0.2,0.5 --trials 20
+python scripts/run_experiments.py --config sim/configs/default.yaml --sweep strategy independent,centralized,decentralized
 ```
 
 Report experiments (headline comparison, communication-range, team-size, packet-loss,
 line-of-sight and multi-target sweeps, error around a server crash) and the plots:
 
 ```bash
-python3 run_paper_experiments.py --list
-python3 run_paper_experiments.py                  # all, about 35 min on 10 cores
-python3 make_figures.py                           # results/paper/figures/*.png and tables.md
+python3 scripts/run_paper_experiments.py --list
+python3 scripts/run_paper_experiments.py                  # all, about 35 min on 10 cores
+python3 scripts/make_figures.py                           # results/paper/figures/*.png and tables.md
 ```
 
 Consensus ablation (every strategy and consensus variant on several scenarios,
@@ -66,10 +66,10 @@ paired by seed, run in parallel; writes `results/consensus_ablation/runs.csv`
 and `paired.csv`, the paired differences from the full method with 95% CIs):
 
 ```bash
-python3 run_consensus_ablation.py --seeds 20
-python3 run_consensus_ablation.py --seeds 5 --scenarios default,teleport --variants full,no_trust
-python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness
-python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
+python3 scripts/run_consensus_ablation.py --seeds 20
+python3 scripts/run_consensus_ablation.py --seeds 5 --scenarios default,teleport --variants full,no_trust
+python3 scripts/run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness
+python3 scripts/run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 ```
 
 ### Reproducing the report
@@ -83,11 +83,11 @@ checked and redrawn without re-simulating; other output folders are regenerated.
 
 | Paper item | Command | Output |
 |---|---|---|
-| Table II (tracking), broadcast interval, team size, attack | `python3 run_paper_experiments.py --experiments headline,range,loss,teamsize,rate,adversarial` | `results/paper/*.csv`, summary in `results/paper/tables.md` (`python3 make_figures.py`) |
-| Outage and robot-crash rows of Fig. 3 | `python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness` | `results/robustness/runs.csv`, `paired.csv` |
-| Ablation of empty checks and trust weights | `python3 run_consensus_ablation.py --seeds 20` | `results/consensus_ablation/paired.csv` |
-| Three-robot selection study | `python3 run_dispatch_experiments.py --out results/dispatch/study_reproduction` | per-cell `queries.csv` and summary (paper run: `results/dispatch/study_defence_default/`) |
-| Table IV and the query results (four robots, 40 seeds) | `python3 run_dispatch_comparison.py --seeds 40` | `results/dispatch_comparison/runs.csv`, `report.md` |
+| Table II (tracking), broadcast interval, team size, attack | `python3 scripts/run_paper_experiments.py --experiments headline,range,loss,teamsize,rate,adversarial` | `results/paper/*.csv`, summary in `results/paper/tables.md` (`python3 scripts/make_figures.py`) |
+| Outage and robot-crash rows of Fig. 3 | `python3 scripts/run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness` | `results/robustness/runs.csv`, `paired.csv` |
+| Ablation of empty checks and trust weights | `python3 scripts/run_consensus_ablation.py --seeds 20` | `results/consensus_ablation/paired.csv` |
+| Three-robot selection study | `python3 scripts/run_dispatch_experiments.py --out results/dispatch/study_reproduction` | per-cell `queries.csv` and summary (paper run: `results/dispatch/study_defence_default/`) |
+| Table IV and the query results (four robots, 40 seeds) | `python3 scripts/run_dispatch_comparison.py --seeds 40` | `results/dispatch_comparison/runs.csv`, `report.md` |
 | Localisation rescored requiring valid beliefs (44/50, 26.8 s, 32.2 s) | `python3 report/rescore_valid_beliefs.py` | printed table |
 | Figs. 2, 3 and 4 | `python3 report/make_report_figures.py` | `report/figures/` |
 
@@ -127,11 +127,11 @@ The default remains `dispatch_policy: nearest_route`.
 
 ```bash
 # Full matched study (use a new directory after changing source/configuration):
-python run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
-python make_dispatch_figures.py --dir results/dispatch/study_reproduction
+python scripts/run_dispatch_experiments.py --out results/dispatch/study_reproduction --workers 4
+python scripts/make_dispatch_figures.py --dir results/dispatch/study_reproduction
 
 # Optional small run using the same entry point:
-python run_dispatch_experiments.py --config sim/configs/dispatch_pilot.yaml --trials 3 --name dispatch_check
+python scripts/run_dispatch_experiments.py --config sim/configs/dispatch_pilot.yaml --trials 3 --name dispatch_check
 ```
 
 Methods, configuration, statistics and result-file definitions are documented in
@@ -340,7 +340,7 @@ modes model how the team is organised and pay for it:
 
 The default is `search`.
 
-`python3 run_dispatch_comparison.py --seeds 40` compares them on the same seeds
+`python3 scripts/run_dispatch_comparison.py --seeds 40` compares them on the same seeds
 (with search ablations and loss, range, server-crash and frequent-move
 conditions) and writes `results/dispatch_comparison/report.md`.
 

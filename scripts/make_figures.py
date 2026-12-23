@@ -2,8 +2,10 @@
 """Plots and tables for the report from results/paper/*.csv and
 results/consensus_ablation/runs.csv.
 
-  python3 make_figures.py            # writes results/paper/figures/*.png and tables.md
+  python3 scripts/make_figures.py            # writes results/paper/figures/*.png and tables.md
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 import os
 

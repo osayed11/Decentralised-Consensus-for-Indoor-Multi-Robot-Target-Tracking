@@ -1,9 +1,11 @@
 """Run dispatch experiments: a matched study by default, or one explicit --config.
 
 Examples:
-  python run_dispatch_experiments.py --out results/dispatch/study_reproduction
-  python run_dispatch_experiments.py --config sim/configs/dispatch_pilot.yaml --trials 3 --name quick_check
+  python scripts/run_dispatch_experiments.py --out results/dispatch/study_reproduction
+  python scripts/run_dispatch_experiments.py --config sim/configs/dispatch_pilot.yaml --trials 3 --name quick_check
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 import json
 import zipfile
@@ -35,7 +37,7 @@ def run_cell(job):
 
 
 def run_study(args):
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     protocol_bytes = Path(args.protocol).read_bytes()
     protocol = json.loads(protocol_bytes)
     out = Path(args.out)

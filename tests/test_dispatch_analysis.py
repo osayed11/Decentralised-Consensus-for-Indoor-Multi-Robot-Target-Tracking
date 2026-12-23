@@ -11,7 +11,7 @@ from sim.dispatch_analysis import bootstrap_mean, paired_binary_interval, wilson
 
 
 def test_paper_export_preserves_numbers_and_copies_only_selected_figures(tmp_path):
-    from make_dispatch_figures import export_paper_results
+    from scripts.make_dispatch_figures import export_paper_results
     source, destination = tmp_path / "study", tmp_path / "paper"
     (source / "figures").mkdir(parents=True)
     pd.DataFrame([dict(condition="frequent_relocation", architecture="independent", variant=v,
@@ -86,7 +86,7 @@ def test_complete_mini_study_resumes_and_recreates_analysis(tmp_path):
     protocol_path = tmp_path / "protocol.json"
     protocol_path.write_text(json.dumps(protocol))
     output = tmp_path / "study"
-    command = [sys.executable, "-B", "run_dispatch_experiments.py", "--protocol", str(protocol_path),
+    command = [sys.executable, "-B", "scripts/run_dispatch_experiments.py", "--protocol", str(protocol_path),
                "--out", str(output), "--workers", "1"]
     subprocess.run(command, check=True, capture_output=True, text=True)
     original = (output / "queries.csv").read_bytes()

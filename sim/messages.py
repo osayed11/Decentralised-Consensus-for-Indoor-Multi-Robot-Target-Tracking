@@ -1,4 +1,4 @@
-"""Agreed message formats (see SHARED_COMPONENTS.md).
+"""Agreed message formats (see docs/SHARED_COMPONENTS.md).
 
 Payloads are plain dicts so ``CommunicationLayer`` can size and log them.  Every
 payload has ``type``, ``sender``, ``target_id`` and ``t_sent``.

@@ -7,7 +7,7 @@ strategies now run on them; what is still open is listed at the end of section 1
 python3 -m venv .venv && source .venv/bin/activate
 pip install numpy matplotlib networkx pandas pyyaml pytest
 pytest -q tests                      # run tests for the current branch (count varies)
-python demo.py --strategy decentralized --duration 60   # comm edges + message count now visible
+python scripts/demo.py --strategy decentralized --duration 60   # comm edges + message count now visible
 ```
 
 ## 1. Status
@@ -279,23 +279,23 @@ output_dir: results
 
 ### 10.6 Run and inspect the independent MVP
 
-From the **independent MVP repository root** (containing `demo.py`):
+From the **independent MVP repository root** (containing `scripts/demo.py`):
 
 ```bash
 python -m pip install numpy pandas matplotlib networkx pyyaml pytest pillow
 python -m pytest -q tests
 
 # Animated demo with mode labels (explore / track / reacquire):
-python demo.py --config sim/configs/independent_exploration.yaml --duration 60 --paths
+python scripts/demo.py --config sim/configs/independent_exploration.yaml --duration 60 --paths
 
 # Headless animated output:
-python demo.py --config sim/configs/independent_exploration.yaml --duration 30 --paths --save results/independent_tracking.gif
+python scripts/demo.py --config sim/configs/independent_exploration.yaml --duration 30 --paths --save results/independent_tracking.gif
 
 # Three seeded trials:
-python run_experiments.py --config sim/configs/independent_exploration.yaml --trials 3
+python scripts/run_experiments.py --config sim/configs/independent_exploration.yaml --trials 3
 
 # Separate per-robot coverage visualisations:
-python show_exploration.py --duration 60 --output results/coverage.png
+python scripts/show_exploration.py --duration 60 --output results/coverage.png
 ```
 
 The previously completed independent MVP development run reported **61 passing tests** (including tests for patrol, private memory, geometric safety and navigation-mode transitions). That count is **not** a test claim for the separate shared branch after integration.
@@ -313,7 +313,7 @@ The demo labels robot navigation modes and hides **unused radio graph lines** un
 | `sim/robot.py` | Applies optional nearby-robot clearance during movement; counts safety-limited steps |
 | `sim/visualize.py` | Displays navigation modes; suppresses misleading radio lines for independent demos |
 | `sim/configs/independent_exploration.yaml` (**new**) | Working independent MVP scenario |
-| `show_exploration.py` (**new**) | Plots per-robot exploration maps |
+| `scripts/show_exploration.py` (**new**) | Plots per-robot exploration maps |
 | `tests/test_exploration.py`, `tests/test_robot_safety.py`, `tests/test_tracking.py` (**new**) | Tests of added features |
 | `tests/test_failures.py` | Updates a trajectory-equality assumption for runs with physical robot avoidance enabled |
 
@@ -331,7 +331,7 @@ For more detail in the independent MVP snapshot, see `EXPLORATION_PHASES_1_2.md`
 
 ## Centralized implementation
 
-Run `python demo.py --strategy centralized --paths`.
+Run `python scripts/demo.py --strategy centralized --paths`.
 
 Decision D6 is implemented: every robot, including robot 0, sends raw
 observations to the off-board `COORDINATOR` (-1). Radio range does not restrict

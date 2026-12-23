@@ -23,6 +23,7 @@ import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 os.chdir(ROOT)                                # the run scripts use repository-relative paths
 
 import run_paper_experiments as rpe           # noqa: E402  (same configs as the headline runs)

@@ -121,7 +121,7 @@ def test_single_configuration_cli_preserves_overrides(tmp_path):
     cfg = pilot_config(output_dir=str(tmp_path), name="unused")
     path = tmp_path / "config.json"
     path.write_text(json.dumps(cfg.to_dict()))
-    command = [sys.executable, "-B", "run_dispatch_experiments.py", "--config", str(path),
+    command = [sys.executable, "-B", "scripts/run_dispatch_experiments.py", "--config", str(path),
                "--trials", "1", "--seed", "12", "--name", "cli_single", "--strategy", "centralized",
                "--policy", "confidence_constrained", "--confidence", "0.6", "--no-use-p-stay"]
     subprocess.run(command, check=True, capture_output=True, text=True)
@@ -140,6 +140,6 @@ def test_single_configuration_cli_preserves_overrides(tmp_path):
     (["--config", "missing.yaml", "--protocol", "missing.json"], "not allowed with argument"),
 ])
 def test_cli_rejects_mixed_or_incomplete_modes(arguments, message):
-    result = subprocess.run([sys.executable, "-B", "run_dispatch_experiments.py", *arguments],
+    result = subprocess.run([sys.executable, "-B", "scripts/run_dispatch_experiments.py", *arguments],
                             capture_output=True, text=True)
     assert result.returncode == 2 and message in result.stderr

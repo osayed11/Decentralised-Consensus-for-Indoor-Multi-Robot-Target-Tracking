@@ -13,10 +13,10 @@ Figures and their sources:
                                results/paper/{headline,range,loss}.csv and
                                results/robustness/runs.csv.
     query_example.pdf  Fig. 4  re-simulates seed 34 of the four-robot query study
-                               (run_dispatch_comparison.py settings, default condition)
+                               (scripts/run_dispatch_comparison.py settings, default condition)
                                with nearest-route dispatch and with cooperative search.
 
-The CSV inputs are written by run_paper_experiments.py and run_consensus_ablation.py
+The CSV inputs are written by scripts/run_paper_experiments.py and scripts/run_consensus_ablation.py
 (see the README). Fig. 1 is drawn in TikZ inside report/main.tex.
 """
 import os
@@ -32,6 +32,7 @@ from matplotlib.patches import Circle, Ellipse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)                     # so that ``sim`` and the run scripts import
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 RES = os.path.join(ROOT, "results")
 OUT = os.path.join(ROOT, "report", "figures")
 
@@ -168,7 +169,7 @@ def tradeoff():
 # Fig. 4: one query answered two ways
 # ---------------------------------------------------------------------------
 def _run_query(protocol, seed):
-    """Run one four-robot query exactly as run_dispatch_comparison.py does, recording the
+    """Run one four-robot query exactly as scripts/run_dispatch_comparison.py does, recording the
     path of every robot from the query until it closes, plus the estimates at the query."""
     import run_dispatch_comparison as rdc
     from sim.harness import SimConfig, Simulation

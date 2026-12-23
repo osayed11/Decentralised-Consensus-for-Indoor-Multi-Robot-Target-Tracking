@@ -14,7 +14,7 @@ from .target import Target
 
 @dataclass
 class Belief:
-    """Position estimate for one target (the team-agreed belief, see SHARED_COMPONENTS.md).
+    """Position estimate for one target (the team-agreed belief, see docs/SHARED_COMPONENTS.md).
     ``cov`` may be None if the strategy does not track uncertainty."""
 
     mean: Optional[np.ndarray] = None

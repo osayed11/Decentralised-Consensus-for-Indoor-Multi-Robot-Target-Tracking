@@ -135,7 +135,7 @@ def experiment_manifest(cfg, seeds, root):
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    files = sorted(set(root.glob("*.py")) | set(root.glob("sim/**/*.py")) |
+    files = sorted(set(root.glob("*.py")) | set(root.glob("scripts/*.py")) | set(root.glob("sim/**/*.py")) |
                    set(root.glob("sim/configs/*.yaml")) | set(root.glob("sim/configs/*.json")) |
                    set(root.glob("docs/dispatch*.md")) | set(root.glob("tests/*.py")) |
                    {root / "README.md"})
@@ -172,7 +172,7 @@ def validate_dispatch_protocol(cfg):
 def selection_study_config(cfg):
     """This study compares single-robot selection policies (``dispatch_policy``), so it always
     runs single-robot dispatch; the simulator default (cooperative search) sends every robot
-    and has no selection to compare. Protocols are compared in run_dispatch_comparison.py."""
+    and has no selection to compare. Protocols are compared in scripts/run_dispatch_comparison.py."""
     return cfg if cfg.dispatch_mode == "global" else replace(cfg, dispatch_mode="global")
 
 

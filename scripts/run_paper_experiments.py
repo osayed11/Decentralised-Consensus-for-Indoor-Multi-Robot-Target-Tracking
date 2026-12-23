@@ -3,14 +3,16 @@
 sweeps, line-of-sight, multiple targets, calibration and an error-over-time
 series around a server crash.  Every run is paired by seed.
 
-  python3 run_paper_experiments.py --list
-  python3 run_paper_experiments.py --experiments headline,range --seeds 20
-  python3 run_paper_experiments.py                    # all experiments, default seeds
+  python3 scripts/run_paper_experiments.py --list
+  python3 scripts/run_paper_experiments.py --experiments headline,range --seeds 20
+  python3 scripts/run_paper_experiments.py                    # all experiments, default seeds
 
 Writes ``results/paper/<experiment>.csv`` (one row per run) and, for ``series``,
 ``results/paper/series.csv`` (team mean error per second around the crash).
-Existing files are overwritten.  Use make_figures.py to plot them.
+Existing files are overwritten.  Use scripts/make_figures.py to plot them.
 """
+import os as _os, sys as _sys  # put the repository root on the path
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 import argparse
 import os
 import sys
