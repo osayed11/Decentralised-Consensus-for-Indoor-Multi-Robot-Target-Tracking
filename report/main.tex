@@ -1,0 +1,791 @@
+\documentclass[conference]{IEEEtran}
+
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage[table]{xcolor}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{csvsimple}
+\usepackage{booktabs}
+\usepackage{makecell}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, shapes, calc}
+\usepackage{array}
+\usepackage{titlesec}
+\usepackage{float}
+\usepackage{subcaption}
+% \usepackage{subfigure}   % clashes with subcaption; not used here
+\captionsetup[subfigure]{labelformat=simple}
+\usepackage[export]{adjustbox}
+\usepackage{listings}
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\lstset{
+    language=Matlab,
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{blue},
+    numberstyle=\tiny\color{gray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    showspaces=false,
+}
+
+
+% -- float placement: keep figures next to their text --
+% \usepackage[section]{placeins}
+\usepackage{stfloats}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.15}
+\renewcommand{\floatpagefraction}{0.8}
+\renewcommand{\dbltopfraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+\setlength{\textfloatsep}{4pt plus 1pt minus 1pt}
+\setlength{\dbltextfloatsep}{4pt plus 1pt minus 1pt}
+\setlength{\floatsep}{3pt plus 1pt minus 1pt}
+\setlength{\intextsep}{3pt plus 1pt minus 1pt}
+
+\setlength{\parskip}{1pt plus 0.5pt}
+\setlength{\parindent}{0pt}
+
+% -- tighter spacing to meet the page limit --
+\usepackage{enumitem}
+\setlist{nosep, leftmargin=1.5em}
+\setlength{\abovedisplayskip}{3pt plus 1pt minus 1pt}
+\setlength{\belowdisplayskip}{3pt plus 1pt minus 1pt}
+\setlength{\abovedisplayshortskip}{2pt plus 1pt minus 1pt}
+\setlength{\belowdisplayshortskip}{2pt plus 1pt minus 1pt}
+\setlength{\abovecaptionskip}{3pt plus 1pt minus 1pt}
+\setlength{\belowcaptionskip}{0pt}
+\titlespacing*{\section}{0pt}{6pt plus 1pt minus 1pt}{3pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{5pt plus 1pt minus 1pt}{2pt plus 1pt}
+\titlespacing*{\subsubsection}{0pt}{4pt plus 1pt minus 1pt}{2pt plus 1pt}
+\titlespacing*{\paragraph}{0pt}{3pt plus 1pt minus 1pt}{2pt plus 1pt}
+
+\usepackage[colorlinks=true, urlcolor=blue, linkcolor=black, citecolor=black]{hyperref}
+\usepackage{xurl}
+\begin{document}
+
+\title{Decentralised Consensus for Indoor Multi-Robot Target Search and Tracking\\
+\vspace{0.5cm}
+\Large COMP0226 Group 6 Final Report}
+
+% Add the remaining group members if this is a joint submission.
+\author{\IEEEauthorblockN{Yan Pan, Omar Sayed, Ariana Stidham, Bock-Zien Toh, Adam Dodds}
+\IEEEauthorblockA{Department of Computer Science,\\
+University College London, London, United Kingdom}}
+
+\maketitle
+\thispagestyle{plain}
+\pagestyle{plain}
+
+\begin{abstract}
+We compare independent estimation, centralised fusion and
+decentralised consensus for robots tracking an occasionally moved
+object and answering requests to reach it. A working server gave the
+lowest tracking error (3.19\,m against 3.62\,m for consensus); after
+server failure, consensus was 1.06\,m better. Cooperative search
+reached the target in 38 of 40 trials, against 20 to 22 for
+single-robot assignment, and in 32 of 40 against at most 5 when the
+responding robot crashed.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction and Motivation}
+
+Consider robots patrolling a building for one object that is
+occasionally moved. A robot that sees it records a noisy position.
+By the time another robot reaches that location the object may
+have moved again. The team faces two distinct tasks. During
+\emph{tracking}, each robot estimates where the object is while
+continuing its patrol. A \emph{query} is a request to send a robot
+to the object. In our query tests the object stays still while
+the team responds.
+
+We ask two questions. \emph{How accurately and how quickly do robots
+locate the object using only their own observations, a central
+coordinator or exchanges with nearby robots? Once a query arrives,
+how often does the team reach the object by sending one robot or
+by searching together?} We test how communication limits and
+failures affect these outcomes.
+
+Our contributions are a consensus filter that weights shared
+estimates by the chance that the object has moved since they were
+observed, shares evidence that areas are empty and screens
+fabricated sightings; a cooperative search in which robots merge
+records of searched cells, claim goals and take over when the
+responding robot falls silent; and matched-seed comparisons of
+both under failures, packet loss and limited radio range.
+
+During normal tracking, root mean square position error (RMSE)
+averaged 3.19\,m with centralised fusion, 3.62\,m with neighbour
+consensus and 5.06\,m with independent estimation. Permanent
+coordinator failure reversed the ranking of the two sharing
+methods. In a separate four-robot experiment, cooperative search
+succeeded in 38 of 40 normal trials. The three methods that sent
+one robot directly to an estimate succeeded in 20 to 22 trials.
+% =====================================================================
+\section{Background and Related Work}
+
+Co-NavGPT combines observations from several robots for semantic
+navigation under a global planner~\cite{yu2025conavgpt}.
+Bayer and Faigl~\cite{bayer2026lowbandwidth} and Matignon
+\emph{et al.}~\cite{matignon2012exploration} address exploration
+under communication constraints. For a relocating object, even
+complete coverage can leave the team with outdated information.
+
+Cao \emph{et al.} impose consensus constraints on shared object
+estimates in distributed mapping~\cite{cao2024objectslam}.
+Olfati-Saber combines local sensor information with network
+consensus in distributed Kalman filtering~\cite{olfati2007dkf}.
+We examine how a team should combine estimates of different ages
+when one robot finds a previously occupied area empty.
+
+Task allocation concerns which robot should perform a task
+\cite{group6allocation}. Contract-net auctions~\cite{smith1980contractnet}
+and optimal assignment with the Hungarian
+method~\cite{kuhn1955hungarian} send one robot per task to the current
+estimate, while multi-robot search also involves
+choosing paths under uncertainty about a target's location
+\cite{group6search}. A robot assigned to the shortest route can
+still arrive at an empty location. We therefore compare both how
+robots combine observations before a query and how they continue
+searching when an estimate proves inaccurate.
+
+% =====================================================================
+\section{Methodology and Technical Approach}
+
+\subsection{Agent Model}
+\label{sec:problem}
+All experiments reported here use one target. The default tracking
+team has three robots. Each robot selects a random reachable
+waypoint and follows an A* route on an eight-connected grid with
+0.25\,m cells. Robots can move in any direction, with speed and
+acceleration limited to 0.6\,m/s and 0.8\,m/s$^2$. They maintain
+separation and abandon stalled patrol routes. During tracking,
+a sighting changes the estimate but does not direct patrol motion.
+
+In tracking trials a target rests for an interval drawn from
+$\mathcal{U}(30,90)$\,s before being carried along an A* path
+towards a new free-space destination at 1.2\,m/s.
+
+Within $r_s=3$\,m, the simulated sensor returns a noisy
+two-dimensional target position in map coordinates. Query trials
+also require line of sight. For robot $i$ and target $k$,
+$\mathbf z_{i,k}=\mathbf p_k+\boldsymbol\eta_{i,k}$, where
+$\mathbf p_k$ is the true target position and
+$\boldsymbol\eta_{i,k}\sim\mathcal N(\mathbf0,\sigma^2\mathbf I_2)$
+with $\sigma=0.3$\,m. We call the robot's current estimate
+and its uncertainty a \emph{belief}. Its summary is
+\begin{equation}
+    b_{i,k}=\bigl(\boldsymbol{\mu}_{i,k},\mathbf{P}_{i,k},
+    t^{\mathrm{seen}}_{i,k},c_{i,k}\bigr),
+    \label{eq:belief}
+\end{equation}
+where $\boldsymbol\mu$ is the estimated position, $\mathbf P$
+is its covariance, $t^{\mathrm{seen}}$ dates the most recent
+supporting sighting and $c$ counts filter resets. The tracking
+methods share the same local estimator and patrol policy
+(Fig.~\ref{fig:arch}).
+Crashed robots remain stationary. Other robots remember nearby
+crashes and can replan around them after a 2\,s stall.
+
+\begin{figure}[t]
+    \centering
+    \begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.5mm]},
+        box/.style={draw, rounded corners=1.5pt, align=center, inner sep=2pt, minimum height=7.5mm,
+                    fill=white},
+        side/.style={rotate=90, font=\tiny\bfseries, inner sep=0pt},
+        lbl/.style={font=\tiny, inner sep=1.5pt, align=left}]
+        \draw[rounded corners=3pt, fill=blue!6]   (0,-0.65) rectangle (8.2,-1.95);
+        \draw[rounded corners=3pt, fill=orange!8] (0,-2.6)  rectangle (8.2,-3.9);
+        \draw[rounded corners=3pt, fill=green!6]  (0,-4.55) rectangle (8.2,-5.95);
+        \node[side] at (0.25,-1.3)  {1 Estimation};
+        \node[side] at (0.25,-3.25) {2 Sharing};
+        \node[side] at (0.25,-5.2)  {3 Query};
+        \node[box, fill=gray!12, minimum width=8.2cm, minimum height=6mm] (world) at (4.1,0)
+{Simulated world: known map, relocating target, robot and server failures};
+        \node[box, text width=1.55cm] (sense) at (1.5,-1.3) {Sensing\\$\mathbf{z}=\mathbf{p}+\boldsymbol{\eta}$\\within $r_s$};
+        \node[box, text width=2.4cm] (est) at (4.05,-1.3) {Local estimate\\predict motion,\\check observations};
+\node[box, text width=1.9cm] (bel) at (6.95,-1.3)
+{Belief $b_{i,k}$\\$(\boldsymbol{\mu},\mathbf{P},t^{\mathrm{seen}},c)$};
+        \node[box, text width=1.55cm] (ind) at (1.5,-3.25)  {Independent\\no messages};
+        \node[box, text width=2.4cm]  (cen) at (4.05,-3.25) {Centralised\\off-board server};
+        \node[box, text width=1.9cm]  (dec) at (6.95,-3.25) {Decentralised\\neighbours within $r_c$};
+        \node[box, text width=1.55cm] (query) at (1.5,-5.1) {Query:\\reach target};
+        \node[box, text width=2.4cm]  (disp)  at (4.05,-5.1) {Single robot\\nearest, auction\\or Hungarian};
+        \node[box, text width=1.9cm] (nav) at (6.95,-5.1) {Cooperative\\search with\\shared checks};
+        \draw[->] (world.south -| sense.north) -- node[lbl, right] {observation} (sense.north);
+        \draw[->] (sense) -- (est);
+        \draw[->] (est) -- (bel);
+        \draw[->] (bel.south) -- node[lbl, left, align=right] {send: sighting,\\belief or absence} (bel.south |- 0,-2.6);
+        \draw[->] (est.south |- 0,-2.6) -- node[lbl, left] {select or fuse} (est.south);
+        \draw (5.5,-3.9) -- node[lbl,right] {estimates} (5.5,-4.26);
+        \draw[->] (5.5,-4.26) -| (disp.north);
+        \draw[->] (5.5,-4.26) -| (nav.north);
+        \draw[->] (query) -- (disp);
+        \draw[->] (query.south) -- ++(0,-0.22) -| (nav.south);
+        \draw[->] (nav.east) -- (8.5,-5.1) -- node[lbl, above, sloped] {robot motion (query or patrol)}
+            (8.5,0) -- (world.east);
+    \end{tikzpicture}
+\caption{Robots patrol and estimate the target location using one
+of the three sharing strategies. Only the query experiments activate
+the bottom layer, which determines which robots move towards the target.}
+    \label{fig:arch}
+\end{figure}
+
+\subsection{Communication Graph}
+\label{sec:comms}
+Let $V_t$ contain active robots at positions $\mathbf r_i(t)$.
+The neighbour graph $G_t=(V_t,E_t)$ has an undirected edge
+$\{i,j\}$ for distinct robots whenever
+$\|\mathbf r_i(t)-\mathbf r_j(t)\|_2\le r_c$, with $r_c=6$\,m
+by default. Walls do not block radio links. Centralised tracking
+uses a separate unrestricted star connecting active robots to the
+operational coordinator. Independent robots send no tracking messages.
+
+Each transmission is independently lost with probability
+$p_{\mathrm{loss}}$. The coordinator processes uplinks in the sending
+step. Robots receive downlinks and neighbour messages one step later
+(0.1\,s). Broadcasts count once per recipient. Information can spread
+over successive links~\cite{jadbabaie2003coordination}.
+
+\subsection{Assumptions}
+Robots know the map and their own positions exactly. Detection is
+certain within the permitted sensing region, although measured
+positions are noisy. Walls restrict motion in every study and
+block sensing only in query trials. Thus a robot can use a missing
+sighting as evidence that a visible area is empty.
+
+Crashes are permanent except in the temporary coordinator outage.
+All robots report genuine observations except in the fabricated
+sighting experiment.
+
+\subsection{Local Estimation and Motion Detection}
+\label{sec:estimation}
+All three coordination strategies use the same Interacting Multiple
+Model (IMM) estimator~\cite{blom1988,barshalom2001}, combining resting
+and carried motion hypotheses. Two Kalman filters maintain the state
+$\mathbf x_m=[p_x,p_y,v_x,v_y]^{\mathsf T}$ for resting
+($m=r$) and carried ($m=c$) motion. The filter approximates the
+simulated rest intervals and route-dependent carrying times using
+transition time scales $T_r=60$\,s and $T_c=10$\,s. For one step
+$\Delta t$, the transition matrix is
+\begin{equation}
+\boldsymbol{\Pi} =
+\begin{bmatrix}
+e^{-\Delta t/T_r} & 1-e^{-\Delta t/T_r}\\
+1-e^{-\Delta t/T_c} & e^{-\Delta t/T_c}
+\end{bmatrix}.
+\end{equation}
+The resting model maintains fixed position with slow covariance growth.
+The carried model assumes constant velocity with an acceleration standard
+deviation of 1.5\,m/s$^2$; without sightings, its velocity decays
+exponentially with time constant $T_d=2$\,s, preventing indefinite
+extrapolation. Mode mixing, the Kalman update and the combined state and
+covariance follow the standard IMM~\cite{barshalom2001}. The
+filter weights each motion model by its estimated probability and
+reports the position and uncertainty of the combined estimate.
+
+\paragraph{Innovation gating and reinitialisation.}
+For each mode, the innovation $\boldsymbol\nu_m$ is the measured
+position minus the predicted position. With innovation covariance
+$\mathbf S_m$, the filter uses the smaller of the two normalised
+squared errors,
+\begin{equation}
+    d^2=\min_m
+    \boldsymbol{\nu}_m^{\mathsf T}\mathbf{S}_m^{-1}\boldsymbol{\nu}_m .
+\end{equation}
+If $d^2\leq\gamma$, both mode filters incorporate the observation.
+Otherwise, it is withheld. After $h$ consecutive outliers (default
+$h=3$), both modes are reinitialised at the new measured position with
+zero velocity. The threshold is $\gamma(p)=-2\ln(1-p)$, giving
+$\gamma=9.21$ for $p=0.99$. The chi-squared threshold applies to an
+individual innovation. Taking the minimum across modes and requiring
+confirmation changes the false-reset probability.
+
+\paragraph{No-sighting rule.}
+If the predicted location lies within $0.8r_s$ and meets the
+visibility rule, a missing sighting contradicts the local estimate.
+The robot clears that belief and records where and when it checked.
+The next sighting starts a new estimate without a relocation reset.
+
+\subsection{Coordination Strategies}
+\label{sec:strategies}
+
+\subsubsection{Independent Estimation}
+Each robot updates its estimate using its own sightings and
+empty-area checks. Robots exchange no tracking messages. As in both
+sharing methods, they continue random patrol throughout tracking.
+
+\subsubsection{Centralised Fusion}
+\label{sec:centralized-fusion}
+The centralised strategy follows the conventional multisensor
+measurement-fusion architecture~\cite{hall1997multisensor,barshalom2001}.
+Robots send raw sightings and empty checks to an off-board coordinator.
+For each target, it discards duplicates and processes sightings in
+timestamp order, breaking ties by sender ID. It skips observations
+older than its filter state. Each outlying measurement counts towards
+confirmation, so several robots can trigger a reset in one step.
+
+When a robot reports an empty area, the coordinator removes the
+probability mass inside that area and updates the estimated position
+and covariance from the remaining mass. This is the truncation rule.
+If too little support remains it discards the belief. A comparison
+variant discards a contradicted belief directly.
+
+The coordinator broadcasts its predicted state. Each robot keeps
+a local estimate and a cached coordinator estimate separately to
+avoid counting its own observations twice. It uses the valid estimate
+supported by the newer sighting, preferring the coordinator on ties.
+If the coordinator fails, robots keep updating their local estimates
+and predicting from the cached state.
+
+\subsubsection{Decentralised Consensus}
+\label{sec:decentralized-consensus}
+
+\paragraph{Neighbour exchange.}
+Each robot performs one exchange round per step. Its reported
+degree counts distinct senders heard in the latest round. It sends
+a prior (an estimate excluding its own fresh sighting) and any
+accepted fresh sighting separately, so the receiver can add that
+sighting once in this update. A robot without a valid belief may
+instead report an empty area. Robots advance received priors to
+the fusion time, account for motion uncertainty in delayed sightings
+and use newer empty checks to truncate or clear older estimates.
+
+\paragraph{Relocation-aware weighting.}
+The reference $r$ normally comes from the newest supporting
+sighting. When the defence is active and a robot has a valid local
+track without a fresh sighting or reset, it chooses the candidate
+closest to that track among those within 0.35\,s of the newest
+timestamp.
+For candidate prior $j$, let
+$\boldsymbol{\delta}_j=\boldsymbol{\mu}_j-\boldsymbol{\mu}_r$,
+$\mathbf{S}_j=\mathbf{P}_j+\mathbf{P}_r$ and
+$L_j=\mathcal{N}(\boldsymbol{\delta}_j;\mathbf{0},\mathbf{S}_j)$.
+Let $\Delta_j=\max(0,t_r^{\mathrm{seen}}-t_j^{\mathrm{seen}})$.
+The trust rule compares agreement with the reference against a
+uniform relocation over reachable area $|A|$,
+\begin{equation}
+ q_j=e^{-\Delta_j/T_r},\qquad
+ \pi_j=\frac{q_j L_j}{q_j L_j+(1-q_j)/|A|}.
+\end{equation}
+Here $q_j$ approximates the probability of no relocation over
+the age gap. Robots discard priors with $\pi_j<0.01$ and test
+fresh sightings separately for consistency with the reference.
+
+\paragraph{Position fusion.}
+Our hybrid update builds on information-weighted consensus
+filtering~\cite{kamal2013icf}. For neighbour $j$, the Metropolis
+weight is $w_{ij}=1/(1+\max(d_i,d_j))$, where $d_i,d_j$ are
+the two degrees. The self-weight is the remainder after summing
+neighbour weights. For retained priors $\mathcal{P}$, normalise
+$a_j=w_{ij}\pi_j/\sum_{\ell\in\mathcal{P}}w_{i\ell}\pi_\ell$
+when the sum is positive. This averages prior information while
+adding each retained sighting once. For sightings $s\in\mathcal S$
+with position $\mathbf z_s$ and measurement covariance $\mathbf R_s$
+including any delay allowance, the information update is
+\begin{align}
+ \mathbf{Y}&=\textstyle\sum_{j\in\mathcal P}a_j\mathbf P_j^{-1}
+          +\sum_{s\in\mathcal S}\mathbf R_s^{-1},\\
+ \mathbf{y}&=\textstyle\sum_{j\in\mathcal P}a_j\mathbf P_j^{-1}\boldsymbol\mu_j
+          +\sum_{s\in\mathcal S}\mathbf R_s^{-1}\mathbf z_s .
+\end{align}
+When invertible, $\mathbf P=\mathbf Y^{-1}$ and
+$\boldsymbol\mu=\mathbf P\mathbf y$. Normalisation means
+identical priors reproduce the same covariance however many copies
+arrive. With every trust weight equal to one, the weights are
+Metropolis weights, which are symmetric and doubly stochastic, so
+repeated averaging on a fixed connected graph converges to the network
+average~\cite{xiao2004fast}. Trust weighting, new sightings and
+changing links remove this guarantee, so we evaluate the full tracker
+empirically.
+
+Our Kalman consensus filter (KCF) comparator~\cite{olfati2007dkf}
+combines fresh neighbourhood measurements and corrects the local
+estimate towards neighbouring estimates. It omits the relocation
+weights used above.
+
+\paragraph{Defence against fabricated sightings.}
+Robots test first-hand sightings at most 0.35\,s old against
+combined sensing and radio reach (plus 0.5\,m), local observations
+and a 3\,m/s motion bound with an uncertainty allowance. A failed
+check removes the report. Three violations or accusations from two
+distinct neighbours within 10\,s temporarily exclude the sender.
+Relayed estimates alone do not incur strikes.
+
+\subsection{Query and Dispatch Procedure}
+\label{sec:dispatch}
+At a preset time the simulator asks the team to reach the target.
+Dispatch is the decision about which robot or robots should respond.
+The team uses the map, observations and estimates to plan routes.
+The simulator uses the true target position to score arrival.
+
+\subsubsection{Single-Robot Dispatch}
+The nearest-route dispatcher reads every available robot's estimate
+and selects the shortest feasible A* route to that robot's own
+estimate. Two variants first screen routes using a model-based
+lower bound on the probability of success at the planned endpoint.
+One uses position uncertainty alone. The other also weights this
+bound by the estimated probability that the target has stayed put.
+Each chooses the shortest route meeting 0.9 and falls back to
+nearest-route dispatch if none qualifies.
+
+In the auction~\cite{smith1980contractnet}, a randomly selected robot requests bids from
+reachable robots. A robot $H$ hops away participates with probability
+$(1-p_{\mathrm{loss}})^{2H}$, modelling delivery of a request and
+reply. The shortest feasible route to a bidder's own estimate wins,
+with ties broken by robot ID. The simulator computes this outcome
+directly, so it omits bidding delay and message cost.
+
+The Hungarian baseline~\cite{kuhn1955hungarian} constructs a cost matrix of A*
+route lengths from available robots to the coordinator's
+target estimates. It minimises total assignment cost,
+subject to at most one target per robot. Infeasible
+assignments are excluded, and no assignment occurs if
+the coordinator is unavailable. With one target, the
+algorithm reduces to selecting the shortest feasible
+route to the coordinator's estimate.
+
+% auction: contract net, call for bids floods within a hop limit, packets
+% lost at the configured rate, best route among bids received wins.
+% hungarian: coordinator assigns free robots to queries on its estimates
+% (linear_sum_assignment); nothing is sent while the server is down.
+
+\subsubsection{Cooperative Search}
+
+A randomly chosen available robot forwards the query through the
+neighbour network. Each participant keeps a local grid of 0.5\,m
+cells. Robots exchange the most recent time each cell was seen
+empty, keeping the later timestamp for each cell. This merge is a
+conflict-free replicated data type~\cite{shapiro2011crdt}, so lost,
+late or repeated messages cannot corrupt it. They combine
+their position belief with the probability that the target has
+stayed put and the time since each cell was checked. A cell seen
+empty during the query gets zero weight because the target is
+stationary.
+
+Each robot ranks candidate viewpoints by the probability mass
+visible from them divided by the sum of estimated travel time
+and 2\,s. It tests routes in descending order. Robots announce
+their intended goals so others can avoid areas claimed by a
+closer teammate.
+
+The first participating robot to see the target approaches it and
+sends periodic status messages (heartbeats). Robots hearing these
+messages return to patrol. After more than 3\,s of silence they
+can resume searching with their stored maps. A communication gap
+can also trigger this behaviour.
+
+The \emph{no heartbeat timeout} variant disables resumption after
+silence. \emph{Strict solo search} additionally disables query
+forwarding, map sharing and goal claims. Only the initial robot
+searches in that control.
+
+% =====================================================================
+\section{Simulations and Analysis}
+\label{sec:simulation}
+
+\subsection{Simulation Platform}
+The Python simulator models a 20\,m$\times$14\,m building with
+rooms linked by a corridor (Fig.~\ref{fig:sim}). In the illustrated
+tracking trial, robots can sense across walls but must navigate
+around them.
+
+\begin{figure}[!htp]
+    \centering
+    \includegraphics[width=0.6\columnwidth]{figures/sim_frame.png}
+    \caption{Decentralised patrol at 20.1\,s (seed 0). Discs show
+    robots, shaded circles show sensing range and green lines show
+    communication links. The star marks the target. Dotted ellipses
+    span two standard deviations along each principal axis from
+    the estimated position.}
+    \label{fig:sim}
+\end{figure}
+
+\subsection{Experimental Protocol and Metrics}
+\paragraph{Tracking.}
+Teams patrolled for 300\,s in 0.1\,s steps with one intermittently
+carried target and no queries. Each comparison reused the same
+random seeds across methods. We used 50 seeds for the three-robot
+baseline and permanent server failure at 100\,s. The 60\,s outage
+beginning at 100\,s, robot failures and parameter sweeps used 20.
+Consensus used the default defence in revision \texttt{e34d6ae}.
+
+For each trial we averaged squared position error across active
+robots at each step, averaged over time and took the square root.
+Table~\ref{tab:tracking} reports the mean of these trial RMSEs.
+Team localisation occurs the first time all active robots'
+estimated positions are simultaneously within 1\,m of the target.
+A missing estimate is scored at the building centre. Because this
+can satisfy the threshold by chance, we also rescore the same runs
+requiring a valid belief on every robot.
+
+\paragraph{Physical arrival.}
+Both query studies used one target, line-of-sight sensing and
+instantaneous relocations before the query. The target stayed
+still during the response. Success required the responding robot
+to come within 1\,m of the true target within 60\,s. All issued
+queries count, including rejected and unfinished ones. Time means
+in both tracking and query studies include successful trials only.
+
+\emph{Selection study.} Three robots received a query at 60\,s.
+We compared nearest-route dispatch and two confidence screens with
+fixed destinations over 30 matched seeds for each architecture
+and condition. Conditions were normal operation, more frequent
+relocation and 30\% packet loss.
+
+\emph{Protocol study.} Four robots received a query at 100\,s.
+Table~\ref{tab:query} compares 40 matched seeds per protocol and
+condition. Nearest-route dispatch, auction and search used
+decentralised estimates. Hungarian assignment used the coordinator.
+The crash condition scheduled failure 2\,s after a robot took
+responsibility if the query was still open. For direct dispatch
+the timer began at assignment. For search it began at detection.
+
+\paragraph{Uncertainty.}
+For Fig.~\ref{fig:tradeoff} and the reported component and query
+success contrasts, approximate pointwise 95\% confidence intervals
+(CIs) use $\bar d\pm1.96s_d/\sqrt n$ for paired differences across
+$n$ seeds with sample standard deviation $s_d$. The localisation
+time and within-outage RMSE comparisons use paired $t$ intervals.
+
+\subsection{Tracking Under Normal Operation}
+\label{sec:prelim}
+\begin{table}[t]
+\centering
+\caption{Tracking over 50 matched seeds. Success means team
+localisation within 300\,s. Time averages successful runs only.
+Availability is the fraction of active robot steps with a valid estimate.}
+\label{tab:tracking}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Method & RMSE (m) & Success & Time (s) & Availability\\
+\midrule
+Independent & 5.06 & 47/50 & 102.0 & 63.9\%\\
+Centralised & 3.19 & 50/50 & 26.7 & 86.8\%\\
+Decentralised & 3.62 & 50/50 & 30.5 & 83.1\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both sharing methods met the localisation threshold in all 50
+trials (Table~\ref{tab:tracking}). Centralised fusion was 3.83\,s
+faster on average than consensus (95\% CI 2.31--5.36\,s). Requiring valid
+estimates reduced independent success to 44/50. Both sharing
+methods retained 50/50, with mean times of 26.8\,s for centralised
+fusion and 32.2\,s for consensus.
+
+Centralised fusion averaged 3.19\,m RMSE, compared with
+3.62\,m for consensus and 3.80\,m for KCF. Changing the
+centralised empty-area update from truncation to direct clearing
+raised RMSE to 3.64\,m. The centralised minus decentralised
+difference changed from $-0.43$ to $+0.02$\,m (approximate 95\%
+CI for the latter $[-0.22,0.26]$\,m). The advantage therefore
+depends on how robots use evidence that an area is empty.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/tradeoff.pdf}
+\caption{Whole-trial RMSE difference (centralised minus
+decentralised) with approximate 95\% CIs. Negative values favour
+centralised fusion. Normal operation and permanent server failure
+use 50 seeds. Other rows use 20. The 6\,m and 0\% rows reuse the
+same control runs.}
+\label{fig:tradeoff}
+\end{figure}
+
+\subsection{Robustness to Failures and Communication Limits}
+Permanent coordinator failure reversed the ordering.
+Whole-trial RMSE was 4.68\,m for centralised fusion and 3.62\,m
+for decentralised consensus. Over the 200\,s after failure, mean
+Euclidean errors were 3.60 and 2.24\,m, respectively. The former
+approached the independent result of 3.69\,m, consistent with
+robots relying increasingly on local observations as cached
+estimates aged.
+
+During the 60\,s outage, centralised RMSE was 1.32\,m higher
+than with a healthy server over the same interval (95\% CI
+0.76--1.88\,m). For the entire 300\,s run, centralised minus
+decentralised RMSE was $-0.06$\,m, with the interval spanning zero
+(Fig.~\ref{fig:tradeoff}). In a separate test, two of five robots
+failed at 100\,s while the server remained operational. Centralised
+fusion retained a 0.46\,m mean advantage over consensus.
+
+Increasing neighbour range from 4 to 10\,m reduced the centralised
+advantage from 0.73 to 0.05\,m. At each tested nonzero loss rate
+(10, 20, 40 and 60\%), the interval for the difference between
+methods included zero. This leaves the ranking uncertain at those
+rates.
+
+\subsection{Communication Cost}
+Under normal operation, decentralised consensus sent more messages per
+robot per second (12.20 versus 10.90), but fewer estimated payload bytes
+per robot per second (1,900 versus 4,214). These figures include
+coordinator traffic. With eight robots the denser neighbour graph
+reversed the byte advantage (18.4 versus 11.4\,MB per run).
+
+In the 20-seed broadcast study, robots continued to send fresh
+sightings immediately. Increasing the interval for priors and empty
+checks from 0.1 to 1\,s cut mean message counts by 78\% with three
+robots and 79\% with eight. Three-robot RMSE rounded to 3.44\,m
+at both rates. Eight-robot RMSE changed from 2.42 to 2.30\,m.
+Intervals of 2 and 5\,s increased error relative to 1\,s in both
+teams. The similar three-robot means do not establish equivalence.
+
+
+\subsection{Adversarial Reports}
+From 60\,s, one of four robots reported noisy sightings of a fixed
+fictitious target. Relative to 20 matched clean runs, mean RMSE for
+honest robots rose by 3.72\,m without the defence and 2.74\,m with
+it. Centralised fusion was essentially unaffected (0.04\,m,
+approximate 95\% CI $[-0.28,0.36]$\,m), because each false report
+was checked against one estimate kept current by every honest robot.
+Even with the defence, attacked consensus had higher RMSE than
+independent tracking (5.98 versus 5.24\,m).
+
+\subsection{Contribution of Shared Empty Checks and Trust Weights}
+Over 20 matched seeds the full method averaged 3.44\,m (3.62\,m
+over the 50 seeds of Table~\ref{tab:tracking}). Removing neighbours'
+empty checks raised RMSE to 3.75\,m (paired increase 0.31\,m,
+approximate 95\% CI 0.06--0.56\,m); replacing truncation with direct
+clearing gave 3.94\,m. Removing trust weights alone gave 3.59\,m
+(0.15\,m, CI $[-0.09,0.39]$\,m) and removing both gave 3.80\,m. Sharing
+empty checks clearly helps; the separate effect of trust weighting
+remains uncertain.
+
+\subsection{Query Response}
+\paragraph{Three-robot selection.}
+Over 270 queries per policy, each confidence screen
+changed only two decisions and yielded 151 successes, compared
+with 149 for nearest-route selection. Reusing seeds across settings
+makes these totals descriptive.
+
+\begin{table}[!htp]
+\centering
+\caption{Four-robot study. Entries count physical arrivals within
+60\,s out of 40 issued queries. The crash column schedules failure
+of the responder and includes arrivals before failure.}
+\label{tab:query}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Protocol & Normal & Robot crash \\
+\midrule
+Nearest route & 21 & 5 \\
+Auction & 20 & 4 \\
+Hungarian & 22 & 5 \\
+Strict solo search & 25 & 22 \\
+Search, no heartbeat timeout & 38 & 10 \\
+Cooperative search & 38 & 32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Four-robot protocols.}
+Cooperative search succeeded in 38/40 normal trials, versus
+25/40 for strict solo search and 20 to 22 successes for direct
+assignment (Table~\ref{tab:query}). Successful cooperative searches
+averaged 15.3\,s versus 5.8\,s for nearest-route dispatch. These
+means cover different sets of successful trials. Under 30\% packet
+loss, 4\,m radio range, server failure and more frequent relocation,
+cooperative search reached 35 to 38 of 40 targets, against 12 to 22
+for direct assignment. Hungarian assignment succeeded in none of the
+40 queries after server failure.
+
+With responder failure scheduled, enabling search resumption after
+missed heartbeats raised success from 10/40 to 32/40. The paired
+increase was 55 percentage points (approximate 95\% CI 39--71
+percentage points).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/query_example.pdf}
+\caption{Two responses to the same query (seed 34). Open circles
+mark starting positions. Only the relevant robots' paths are shown.
+The cross marks Robot~2's initial estimate in both panels.}
+\label{fig:query-example}
+\end{figure}
+
+In the example of Fig.~\ref{fig:query-example}, Robot~2's estimate
+was 7.8\,m from the target and nearest-route dispatch found nothing
+there. In cooperative search, Robot~0 searched another room and came
+within 1\,m of the target after 15.0\,s. When Robot~0 failed during its
+approach in the same seed, Robot~1 took over and arrived after
+31.3\,s; without heartbeat recovery the query timed out.
+
+% =====================================================================
+\section{Discussion and Limitations}
+Centralised tracking benefited from access to every active robot.
+The smaller gap at longer radio ranges and the effect of changing
+the empty-area update show that connectivity and the treatment of
+missing sightings both influence the comparison. Losing two
+observers left the remaining robots connected to the coordinator.
+Losing the coordinator interrupted sharing across the team.
+
+In the query tests, an assigned robot could reach an outdated
+estimate and fail. Continued search offered another chance to
+find the target. Comparing cooperative and strict solo search
+also shows a benefit from involving other robots. Disabling map
+exchange or goal claims alone reduced normal successes from 38 to
+32 of 40 (approximate 95\% CIs 2--28 and 4--26 percentage points), but
+neither reduction was clear at 30\% packet loss.
+
+Exact robot poses, known maps and reliable detection simplify
+perception. The target remained still during each response, so
+the results leave moving-target interception unresolved. The
+auction omits bidding delay and traffic. Finally, one robot reporting false sightings made consensus
+worse than not communicating. A robot that has not recently seen the
+target cannot distinguish a fabricated sighting from a genuine move,
+so stronger protection would need authenticated sightings or more
+redundant observers.
+ 
+\section{Conclusion and Future Work}
+Sharing improved tracking over independent patrol. Centralised
+fusion gave the lowest error and fastest team localisation with
+a healthy server. Consensus gave lower error after permanent
+coordinator failure. At the tested nonzero loss rates, the data
+did not establish a consistent advantage for either method.
+
+For physical arrival, cooperative search outperformed each
+single-robot assignment protocol. Resuming search after
+contact was lost improved resilience to responder failure. Future
+experiments should match radio access across architectures and
+measure arrival rates and distance travelled when targets continue
+moving during a query.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\section*{Video and Generative AI Declaration}
+\noindent Narrated simulation video:
+\url{https://liveuclac-my.sharepoint.com/:v:/g/personal/zcabsay_ucl_ac_uk/IQCBmswHDJuZSa96noJyItJcAZoJZ8gQF6CQ-WNJnhpM3uA}\par
+
+% \url{https://www.youtube.com/watch?v=n8014lTh1iI}\par
+% Verify all tools and purposes with the group. Edit the next sentence as needed.
+\noindent AI tools assisted with code development, experimental analysis and language editing. The authors are responsible for reviewing the final wording, claims and references.
+
+% Each student adds their own completed private page to their personal copy.
+% \input{individual.tex}
+\end{document}

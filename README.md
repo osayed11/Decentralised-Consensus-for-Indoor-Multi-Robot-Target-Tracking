@@ -66,6 +66,27 @@ python3 run_consensus_ablation.py --scenarios robustness --variants independent,
 python3 run_consensus_ablation.py --report results/consensus_ablation/runs.csv
 ```
 
+### Reproducing the report
+
+Every number and data figure in the paper comes from the commands below, run from the
+repository root. All runs are seeded, so they reproduce exactly. Each command writes its CSVs
+under `results/` (only `results/paper/` is kept in git; the other folders are regenerated).
+
+| Paper item | Command | Output |
+|---|---|---|
+| Table II (tracking), broadcast interval, team size, attack | `python3 run_paper_experiments.py --experiments headline,range,loss,teamsize,rate,adversarial` | `results/paper/*.csv`, summary in `results/paper/tables.md` (`python3 make_figures.py`) |
+| Outage and robot-crash rows of Fig. 3 | `python3 run_consensus_ablation.py --scenarios robustness --variants independent,centralized,full --out results/robustness` | `results/robustness/runs.csv`, `paired.csv` |
+| Ablation of empty checks and trust weights | `python3 run_consensus_ablation.py --seeds 20` | `results/consensus_ablation/paired.csv` |
+| Three-robot selection study | `python3 run_dispatch_experiments.py --out results/dispatch/study_reproduction` | per-cell `queries.csv` and summary |
+| Table IV and the query results (four robots, 40 seeds) | `python3 run_dispatch_comparison.py --seeds 40` | `results/dispatch_comparison/runs.csv`, `report.md` |
+| Localisation rescored requiring valid beliefs (44/50, 26.8 s, 32.2 s) | `python3 report/rescore_valid_beliefs.py` | printed table |
+| Figs. 2, 3 and 4 | `python3 report/make_report_figures.py` | `report/figures/` |
+
+`report/make_report_figures.py` re-simulates Fig. 2 (seed 0, decentralised, `sim/configs/default.yaml`,
+state at 20.1 s) and Fig. 4 (seed 34 of the query study, nearest-route dispatch and cooperative
+search); Fig. 3 is read from the CSVs above, so run those first. Fig. 1 is drawn in TikZ inside
+`report/main.tex`, which also holds the paper source (`references.bib`, `figures/`).
+
 ## Per-step loop (`Simulation.step`)
 
 1. apply scheduled robot failures

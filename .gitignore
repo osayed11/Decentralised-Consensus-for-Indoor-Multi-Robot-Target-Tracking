@@ -7,3 +7,11 @@ results/*
 *.gif
 .venv/
 /audit/
+
+# Report build artefacts and video working files
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.log
+report/*.out
+/video-output/
